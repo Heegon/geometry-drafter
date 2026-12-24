@@ -64,7 +64,7 @@ button,select,input{font:inherit;color:inherit}
   <div class="grp"><span>그림</span>
     <button class="b" id="bPng" title="지금 화면 영역을 PNG 그림 파일로 내려받기 (화면의 2배 크기, 그리드 없이)">PNG</button>
     <button class="b" id="bSvg" title="지금 화면 영역을 SVG 그림 파일로 내려받기 (확대해도 선명)">SVG</button>
-    <button class="b" id="bCopyImg" title="그림을 클립보드에 복사 → 한글·파워포인트 등에 Ctrl+V로 붙여 넣기">그림 복사</button>
+    <button class="b" id="bCopyImg" title="지금 화면 영역을 그림으로 클립보드에 복사">그림 복사</button>
   </div>
   <div class="grp"><span>편집</span>
     <button class="b" id="bUndo" title="Ctrl+Z">↶ 취소</button>
@@ -156,7 +156,7 @@ button,select,input{font:inherit;color:inherit}
 
 <main id="stage">
   <canvas id="cv"></canvas>
-  <div id="empty">왼쪽에서 도구를 고르거나, 아래 입력줄에 좌표를 입력해 시작하세요.<br>예: <b>점</b> 도구 → <b>0,0</b> Enter</div>
+  <div id="empty"><div>왼쪽에서 도구를 고르거나, 아래 입력줄에 좌표를 입력해 시작하세요.<br>예: <b>점</b> 도구 → <b>0,0</b> Enter</div></div>
   <div id="swapTag">감춘 화면 — 고른 뒤 「보이기」를 누르세요</div>
   <div id="toast"></div>
   <div id="ask" role="dialog" aria-label="값 입력"><span id="askP"></span><input id="askIn" autocomplete="off" spellcheck="false"><button class="b" id="askOk">확인</button><div id="askSym"></div></div>
@@ -825,6 +825,12 @@ function offer(t,cands){
   if(cands.length===1){addObj(cands[0]);return;}
   t.cands=cands;return'wait';
 }
+/* 원·원호 C에 접하고 선 L에 평행한 접선 (원호는 접점이 호 위인 것만) */
+function parTangents(C,L){const a=linOf(L),nrm=V.perp(a.d);let made=0,skip=0;
+  for(const sg of[1,-1]){const T0=V.add(C.c,V.mul(nrm,sg*C.r));if(C.type==='arc'&&!angInArc(C,Math.atan2(T0.y-C.c.y,T0.x-C.c.x))){skip++;continue;}
+    addObj({type:'line',p:T0,d:V.P(a.d)},true);addPoint(T0);made++;}
+  if(!made){toast('두 접점이 모두 원호 범위 밖이에요');return false;}
+  toast(`평행한 접선 ${made}개, 접점 ${made}개 생성`+(skip?` (접점 ${skip}개는 원호 범위 밖이라 뺐어요)`:''));}
 const isParPair=(A,B)=>Math.abs(V.cross(linOf(A).d,linOf(B).d))<1e-9;
 function angPut(t,i){
   if(t.objs.length&&t.objs[0].id===i.o.id){toast('다른 선을 고르세요');return false;}
@@ -946,11 +952,7 @@ const TOOLS={
       if(t.raw){const s=Math.sign(V.dot(V.sub(t.side,a.p),nrm))||1;
         for(let k=1;k<=t.raw.n;k++){const c=addObj(xGeom(o,{k:'t',v:V.mul(nrm,s*k*t.raw.d)}),o.type==='line');if(o.type!=='line')c.style={...o.style};}
         toast(`평행선 ${t.raw.n}개 생성 (간격 ${fmtN(t.raw.d)})`);return;}
-      if(t.circ){const C=t.circ;let made=0,skip=0;
-        for(const sg of[1,-1]){const T0=V.add(C.c,V.mul(nrm,sg*C.r));if(C.type==='arc'&&!angInArc(C,Math.atan2(T0.y-C.c.y,T0.x-C.c.x))){skip++;continue;}
-          addObj({type:'line',p:T0,d:V.P(a.d)},true);addPoint(T0);made++;}
-        if(!made){toast('두 접점이 모두 원호 범위 밖이에요');return false;}
-        toast(`평행한 접선 ${made}개, 접점 ${made}개 생성`+(skip?` (접점 ${skip}개는 원호 범위 밖이라 뺐어요)`:''));return;}
+      if(t.circ)return parTangents(t.circ,o);
       addObj({type:'line',p:V.P(t.pts[0]),d:V.P(a.d)},true);}},
   perp:{label:'수선',tip:'기준 선 + 지나는 점 ('+FREE+')',
     want:t=>ptLinWant(t),put:ptObjPut,ready:ptObjReady,
@@ -977,12 +979,16 @@ const TOOLS={
       else{const a=linOf(A),f=V.add(a.p,V.mul(a.d,V.dot(V.sub(linOf(B).p,a.p),a.d))),off=V.sub(linOf(B).p,f);
         for(let k=1;k<n;k++)addObj({type:'line',p:V.add(a.p,V.mul(off,k/n)),d:V.P(a.d)},true);}
       toast(`평행한 두 선 사이를 ${n}등분, 선 ${n-1}개 생성`);}},
-  tangent:{label:'접선',tip:'원 + 지나는 점, 또는 두 원(공통접선) ('+FREE+')',
-    want:t=>{if(!t.objs.length)return{pt:!t.pts.length,types:CIRC,p:t.pts.length?'원 또는 원호를 선택하세요':'원과 지나는 점, 또는 두 원을 선택하세요 ('+FREE+')'};
-      return{pt:true,types:CIRC,p:'접선이 지날 점 또는 두 번째 원을 선택하세요'};},
-    put:(t,i)=>{if(i.k==='obj'&&t.objs.some(o=>o.id===i.o.id))return false;ptObjPut(t,i);},
-    ready:t=>t.objs.length===2||(t.objs.length===1&&t.pts.length===1),
+  tangent:{label:'접선',tip:'원·원호를 하나 고르고, 무엇과 함께 고르느냐에 따라 ('+FREE+'):\n· 원 + 점 → 그 점에서 긋는 접선 (점이 원 밖이면 2개, 원 위면 1개, 원 안이면 없음)\n· 원 + 선 → 그 선에 평행한 접선 2개 ("평행선" 메뉴에서도 됨)\n· 원 + 다른 원 → 공통접선 (위치에 따라 0~4개)\n접점도 함께 만들어져요',
+    want:t=>{if(!t.objs.length){const has=t.pts.length||t.lin;return{pt:!has,types:has?CIRC:[...CIRC,...LIN],
+        p:t.pts.length?'원 또는 원호를 고르세요 (그 점에서 긋는 접선)':t.lin?'원 또는 원호를 고르세요 (그 선에 평행한 접선)':'원·원호 + 점: 그 점에서 긋는 접선 · 원·원호 + 선: 그 선에 평행한 접선 · 원·원호 2개: 공통접선 ('+FREE+')'};}
+      return{pt:true,types:[...CIRC,...LIN],p:'점 클릭: 그 점을 지나는 접선 · 선 클릭: 그 선에 평행한 접선 2개 · 다른 원·원호 클릭: 공통접선 (최대 4개)'};},
+    put:(t,i)=>{if(i.k==='pt'){t.pts.push(V.P(i.p));return;}
+      if(isLin(i.o)){if(t.lin)return toastF('선은 하나만 골라요');t.lin=i.o;return;}
+      if(t.objs.some(o=>o.id===i.o.id))return toastF('다른 원을 고르세요');t.objs.push(i.o);},
+    ready:t=>t.objs.length===2||(t.objs.length===1&&(t.pts.length===1||!!t.lin)),
     done:t=>{
+      if(t.lin)return parTangents(t.objs[0],t.lin);
       if(t.objs.length===2){const ls=commonTangents(t.objs[0],t.objs[1]);if(!ls.length){toast('공통접선이 없어요 (한 원이 다른 원 안에 있음)');return false;}
         ls.forEach(l=>{addObj(l.g,true);l.pts.forEach(p=>addPoint(p));});toast(`공통접선 ${ls.length}개 생성`);return;}
       const r=tangents(t.objs[0],t.pts[0]);if(!r.lines.length){toast('점이 원 안쪽이라 접선이 없어요');return false;}
@@ -1430,7 +1436,7 @@ function drawPreview(){
       if(C){for(const sg of[1,-1])g({type:'line',p:V.add(C.c,V.mul(nrm,sg*C.r)),d:a.d});break;}
       const p=P[0]||(T.objs[0]?cp:null);if(p)g({type:'line',p,d:a.d});break;}
     case'proj':{const p=P[0]||(T.objs[0]?cp:null),o=T.objs[0]||ho;if(p&&o&&o.type!=='point'){let f;if(isLin(o)){const a=linOf(o);f=V.add(a.p,V.mul(a.d,V.dot(V.sub(p,a.p),a.d)));}else if(!V.eq(p,o.c))f=V.add(o.c,V.mul(V.norm(V.sub(p,o.c)),o.r));if(f){g({type:'segment',a:p,b:f});g({type:'point',...f});}}break;}
-    case'tangent':if(T.objs.length===1&&!P.length){if(ho&&isCirc(ho)&&ho.id!==T.objs[0].id)commonTangents(T.objs[0],ho).forEach(l=>g(l.g));else tangents(T.objs[0],cp).lines.forEach(g);}
+    case'tangent':if(T.objs.length===1&&!P.length){if(ho&&isCirc(ho)&&ho.id!==T.objs[0].id)commonTangents(T.objs[0],ho).forEach(l=>g(l.g));else if(ho&&isLin(ho)&&!curSnap){const C=T.objs[0],nrm=V.perp(linOf(ho).d);for(const sg of[1,-1])g({type:'line',p:V.add(C.c,V.mul(nrm,sg*C.r)),d:linOf(ho).d});}else tangents(T.objs[0],cp).lines.forEach(g);}
       else if(P.length&&ho&&isCirc(ho))tangents(ho,P[0]).lines.forEach(g);break;
     case'divBetween':if(T.objs.length===1&&ho&&isLin(ho)&&ho.id!==T.objs[0].id&&isParPair(T.objs[0],ho)){const a=linOf(T.objs[0]),f=V.add(a.p,V.mul(a.d,V.dot(V.sub(linOf(ho).p,a.p),a.d))),off=V.sub(linOf(ho).p,f);g({type:'line',p:V.add(a.p,V.mul(off,.5)),d:a.d});break;}
       if(T.objs.length===2&&isParPair(T.objs[0],T.objs[1]))break;
@@ -1800,7 +1806,7 @@ const ICON={
   bisector:'<path d="M4 16L20 8" class="f"/>'+D(4,16)+D(20,8)+'<path d="M7.5 3L16.5 21" class="al"/>',
   divBetween:'<path d="M3 21L21 13.5M3 21L21 3"/><path d="M3 21L21 9.2M3 21L21 6.1" class="al"/><path d="M9 18.5A6.5 6.5 0 0 0 7.6 16.4" class="f"/>',
   angbis:'<path d="M4 19H21M4 19L12 4"/><path d="M4 19L18.6 10.3" class="al dsh"/>',
-  tangent:'<circle cx="11" cy="14" r="6"/><path d="M2 8h20" class="al"/>'+A(11,8,2),
+  tangent:'<path d="M2 4H22.5"/><circle cx="8.5" cy="13.5" r="5"/><circle cx="19" cy="11" r="2.5"/><path d="M2 8.5H22.5M20.5 20.5L3.26 17.72" class="al"/>'+D(20.5,20.5,1.8),
   circC:'<circle cx="12" cy="12" r="8.5"/><path d="M12 12L18 6" class="f"/>'+D(12,12,2)+A(18,6,2.2),
   circ3:'<circle cx="12" cy="11" r="8"/><path d="M2.5 19h19" class="al"/>'+A(4.5,8.3)+A(18.2,5.9)+A(12,19,2),
   arcC:'<path d="M20 15A8 8 0 0 0 6.34 9.34"/><path d="M12 15h8M12 15L6.34 9.34" class="f"/>'+D(12,15,2)+A(20,15)+A(6.34,9.34),
@@ -1865,7 +1871,9 @@ $('#help').innerHTML=`<span class="hh" style="margin-top:0">마우스</span>
   <b>A</b> 점 이름으로 그 점 위치<br>
   <b>숫자</b> 마지막 점에서 마우스 쪽으로 그 거리 (값을 묻는 단계에서는 그 값)<br>
   <b>sqrt(2)</b>, <b>pi</b> 계산식도 넣을 수 있음<br>
-  직선 도구에서 첫 점 전에 <b>2,3</b> → y=2x+3 직선`;
+  직선 도구에서 첫 점 전에 <b>2,3</b> → y=2x+3 직선
+  <span class="hh">접선 메뉴</span>
+  원·원호 + <b>점</b>: 그 점에서 긋는 접선 · + <b>선</b>: 그 선에 평행한 접선 · + <b>다른 원</b>: 공통접선`;
 $('#bUndo').title=`실행 취소 (${KM}Z)`;$('#bRedo').title=`다시 실행 (${IS_MAC?'⌘⇧Z':'Ctrl+Y'})`;$('#bDel').title='선택한 것 지우기 (Delete)';
 const tipOf=id=>{const t=TOOLS[id];return esc(t.label+(t.tip?'\n'+t.tip:''));};
 const toolBtn=id=>`<button class="ib" data-tool="${id}" title="${tipOf(id)}" aria-label="${esc(TOOLS[id].label)}">${svg(id)}</button>`;
@@ -1957,8 +1965,8 @@ function pngBlob(){return new Promise((res,rej)=>{const k=Math.max(2,Math.ceil(w
   img.onerror=()=>{URL.revokeObjectURL(url);rej();};img.src=url;});}
 $('#bSvg').onclick=()=>saveBlob(`기하작도-${stamp()}.svg`,new Blob([toSvg()],{type:'image/svg+xml'}),()=>openDlg('svg','SVG 내보내기','파일로 내려받지 못했어요. 아래 코드를 복사해 .svg 파일로 저장하세요.',toSvg(),false));
 $('#bPng').onclick=()=>pngBlob().then(b=>saveBlob(`기하작도-${stamp()}.png`,b)).catch(()=>toast('PNG를 만들지 못했어요 — SVG로 받아 보세요'));
-$('#bCopyImg').onclick=async()=>{try{if(!navigator.clipboard||!window.ClipboardItem)throw 0;await navigator.clipboard.write([new ClipboardItem({'image/png':pngBlob()})]);toast('그림을 복사했어요 — 한글·파워포인트 등에서 Ctrl+V(맥은 ⌘V)로 붙여 넣으세요');}
-  catch(e){toast('이 브라우저에서는 그림 복사가 막혀 있어요 — PNG로 내려받아 넣어 주세요');}};
+$('#bCopyImg').onclick=async()=>{try{if(!navigator.clipboard||!window.ClipboardItem)throw 0;await navigator.clipboard.write([new ClipboardItem({'image/png':pngBlob()})]);toast('클립보드에 복사됨');}
+  catch(e){toast('이 브라우저에서는 복사가 막혀 있어요 — PNG로 내려받으세요');}};
 $('#bOpen').onclick=()=>{$('#fileIn').dataset.direct='1';$('#fileIn').click();};
 $('#dlgClose').onclick=closeDlg;
 $('#dlgCopy').onclick=async()=>{try{await navigator.clipboard.writeText($('#dlgX').value);toast('복사했어요');}catch(e){$('#dlgX').select();toast('Ctrl+C로 복사하세요');}};
