@@ -659,7 +659,7 @@ function relimit(o,px,at){
 /* 점 기준 한쪽 다듬기: 점에서 내린 수선의 발에서 자르거나 (선분·반직선은) 발까지 연장. 원호는 발이 호 위일 때만, 원은 불가 */
 function trimToPt(o,at,P){
   if(o.type==='circle')return null;
-  if(o.type==='arc'){const d=V.sub(P,o.c);if(V.len(d)<1e-12)return null;const a=Math.atan2(d.y,d.x),u=normAng(a-o.a0);if(!(u>1e-9&&u<o.sw-1e-9))return null;return relimit(o,a,at);}
+  if(o.type==='arc'){const d=V.sub(P,o.c);if(V.len(d)<1e-12)return null;const a=Math.atan2(d.y,d.x),g=relimit(o,a,at);if(!g||g.sw<1e-9)return null;return g;}   // 호 밖이면 가까운 끝을 원을 따라 늘림
   const a=linOf(o),px=V.dot(V.sub(P,a.p),a.d),g=relimit(o,px,at);
   if(!g||(g.type==='segment'&&V.dist(g.a,g.b)<1e-9))return null;return g;
 }
@@ -829,10 +829,13 @@ function angRays(t,n){
 const TOOLS={
   select:{label:'선택 / 분석',tip:'객체를 고르면 분석 패널에 성질과 관계가 나와요'},
   /* ----- 점 ----- */
-  point:{label:'점',tip:'클릭·좌표로 점. 원·원호를 클릭하면 그 중심에 점',
-    want:t=>({pt:true,types:CIRC,p:'점 위치를 지정하세요 (원·원호를 클릭하면 중심점)'}),
-    put:(t,i)=>{t.pts.push(i.k==='obj'?V.P(i.o.c):V.P(i.p));},ready:t=>t.pts.length===1,
-    done:t=>{const r=addPoint(t.pts[0]);if(r.dup){toast(`같은 위치에 점 ${r.o.name}이(가) 이미 있어요`);return false;}}},
+  point:{label:'점',tip:'클릭·좌표로 점. 원·원호를 클릭하면 중심, 선분을 클릭하면 양 끝, 반직선을 클릭하면 시작점에 점',
+    want:t=>({pt:true,types:[...CIRC,'segment','ray'],p:'점 위치를 지정하세요 (원·원호: 중심점, 선분: 양 끝점, 반직선: 시작점)'}),
+    put:(t,i)=>{if(i.k!=='obj'){t.pts.push(V.P(i.p));return;}const o=i.o;t.raw=isCirc(o)?[V.P(o.c)]:o.type==='segment'?[V.P(o.a),V.P(o.b)]:[V.P(o.p)];},
+    ready:t=>t.pts.length===1||!!t.raw,
+    done:t=>{const ps=t.raw||t.pts;let made=0;for(const p of ps)if(!addPoint(p).dup)made++;
+      if(!made){toast(ps.length>1?'양 끝에 점이 이미 있어요':'그 자리에 점이 이미 있어요');return false;}
+      if(ps.length>1)toast(`점 ${made}개 생성`+(made<ps.length?' · 이미 있던 1개는 그대로':''));}},
   center:{label:'원 중심',hidden:true,tip:'원·원호의 중심에 점',
     want:t=>({types:CIRC,p:'원 또는 원호를 선택하세요'}),put:ptObjPut,ready:t=>t.objs.length===1,
     done:t=>{const r=addPoint(t.objs[0].c);if(r.dup){toast(`중심에 점 ${r.o.name}이(가) 이미 있어요`);return false;}}},
@@ -988,7 +991,7 @@ const TOOLS={
     want:t=>({pt:true,p:['시작점 (1번째)','지나는 점 (2번째)','끝점 (3번째)'][t.pts.length]}),put:ptObjPut,ready:t=>t.pts.length===3,
     done:t=>{const g=arcThrough(...t.pts);if(!g){toast('세 점이 한 직선 위에 있어요');return false;}addObj(g);}},
   /* ----- 편집 ----- */
-  trimM:{label:'서로 다듬기',tip:'선·원 두 개: 서로의 교점까지 다듬음 (남는 건 자르고 모자라면 연장선까지 늘림). 선·원 + 점: 그 점에서 자름. 선·원을 고르고 빈 곳 우클릭: 가상점(수선의 발)에서 자름. 찍은 쪽이 남고, 점에서 자른 뒤 우클릭하면 남는 쪽이 바뀜',
+  trimM:{label:'서로 다듬기',tip:'선·원 두 개: 서로의 교점까지 다듬음 (남는 건 자르고 모자라면 연장선까지 늘림). 선·원 + 점: 그 점에서 자름. 선·원을 고르고 빈 곳 우클릭: 가상점(수선의 발)에서 자르고, 발이 요소 밖이면 그 자리까지 늘림. 찍은 쪽이 남고, 점에서 자른 뒤 우클릭하면 남는 쪽이 바뀜',
     want:t=>{const o=t.objs[0];
       if(!o)return{pt:true,ptOnly:true,types:CURVES,p:t.pts.length?`자를 선·원을 남길 쪽에서 클릭하세요 (점 ${t.pts.length}개 고름)`:'다듬을 두 요소, 또는 요소와 자를 점을 고르세요 ('+FREE+')'+(live?' · 우클릭: 방금 자른 것의 남는 쪽 바꾸기':'')};
       if(t.pts.length)return{pt:true,ptOnly:true,vpt:true,p:`원은 자를 점이 2개 필요해요 — 점을 하나 더 고르거나 빈 곳을 우클릭하세요 (${t.pts.length}/2)`};
@@ -1002,24 +1005,26 @@ const TOOLS={
       const o=t.objs[0];
       if(t.objs.length>1)return false;
       let p=i.p;
-      if(i.k==='vpt'){if(!o)return toastF('먼저 자를 선·원을 고르세요');p=footOn(o,i.p);if(!p)return toastF('그 위치에서는 요소 위로 수선을 내릴 수 없어요');}
+      if(i.k==='vpt'){if(!o)return toastF('먼저 자를 선·원을 고르세요');p=footOn(o,i.p);
+        if(!p){if(t.pts.length||o.type==='circle')return toastF('그 위치에서는 요소 위로 수선을 내릴 수 없어요');const g=trimToPt(o,t.ats[0],i.p);if(!g)return toastF('그 위치로는 늘릴 수 없어요');t.raw={ext:g};return;}}
       else if(o&&!onCurve(o,p))return toastF('그 점은 고른 요소 위에 있지 않아요');
       if(t.pts.some(q=>V.eq(q,p,1e-9)))return false;
       t.pts.push({x:p.x,y:p.y});if(!o&&t.pts.length>2)t.pts.shift();},
-    ready:t=>{const o=t.objs[0];if(!o)return false;if(t.pts.length)return t.pts.length>=(o.type==='circle'?2:1);return t.objs.length===2;},
+    ready:t=>{const o=t.objs[0];if(!o)return false;if(t.raw)return true;if(t.pts.length)return t.pts.length>=(o.type==='circle'?2:1);return t.objs.length===2;},
     done:t=>{
+      if(t.raw){setGeom(t.objs[0],t.raw.ext);toast('우클릭한 자리까지 늘렸어요');return;}
       if(t.pts.length)return cutAtPoints(t.objs[0],t.ats[0],t.pts);
       const[A,B]=t.objs;if(!intersect(A,B,true).length)return toastF('두 요소가 연장해도 만나지 않아요 (평행)');
       const gA=trimTo(A,t.ats[0],B),gB=trimTo(B,t.ats[1],A);
       if(!gA&&!gB)return toastF('다듬을 부분이 없어요 (원은 교점이 2개 있어야 잘려요)');
       if(gA)setGeom(A,gA);if(gB)setGeom(B,gB);if(!gA||!gB)toast('한쪽은 다듬을 수 없어 그대로 두었어요');}},
-  trim1:{label:'한쪽 다듬기',tip:'1번째: 다듬을 요소 (여러 개 가능, 찍은 쪽이 남음), 2번째: 기준 하나. 자르거나 연장선까지 늘려 맞춤',
+  trim1:{label:'한쪽 다듬기',tip:'1번째: 다듬을 요소 (여러 개 가능, 찍은 쪽이 남음), 2번째: 기준 하나(선·원·점, 또는 빈 곳 우클릭). 자르거나 연장선까지 늘려 맞춤 (점 기준이면 수선의 발까지, 원호는 원을 따라)',
     want:t=>!t.grps.length?{grp:CURVES,p:'다듬을 요소를 남길 쪽에서 고르세요 (1번째, 여러 개 가능)'+GRPHELP}:{types:CURVES,pt:true,ptOnly:true,vpt:true,p:`기준 요소 또는 점을 선택하세요 (2번째, 그대로 남음, 빈 곳 우클릭: 가상점) — 다듬을 요소 ${t.grps[0].length}개`},
     put:(t,i)=>{if(i.k==='grp'){t.grps.push(i.ids);return;}if(i.k==='pt'||i.k==='vpt'){t.pts.push(V.P(i.p));return;}t.objs.push(i.o);},
     ready:t=>t.objs.length===1||t.pts.length===1,
     done:t=>{const B=t.objs[0],P=t.pts[0];let ok=0,fail=0;
       for(const id of t.grps[0]){if(B&&id===B.id)continue;const o=byId(id);if(!o)continue;const at=t.atMap[id]||closestOn(o,cursorW);const g=B?trimTo(o,at,B):trimToPt(o,at,P);if(g){setGeom(o,g);ok++;}else fail++;}
-      if(!ok)return toastF(B?'다듬을 수 있는 요소가 없어요 (연장해도 기준과 만나지 않거나, 원은 두 점이 필요해요)':'다듬을 수 있는 요소가 없어요 (원은 점 하나로 못 자르고, 원호는 수선의 발이 호 위에 있어야 해요)');
+      if(!ok)return toastF(B?'다듬을 수 있는 요소가 없어요 (연장해도 기준과 만나지 않거나, 원은 두 점이 필요해요)':'다듬을 수 있는 요소가 없어요 (원은 점 하나로 못 자르고, 점이 원호의 중심에 있으면 방향을 정할 수 없어요)');
       toast(`${ok}개 다듬음`+(fail?` · ${fail}개 건너뜀`:''));}},
   brk:{label:'끊기',tip:'1번째: 끊을 요소(선·원), 2번째: 끊는 기준(선·원·점, 그대로 남음). 또는 요소를 고른 뒤 빈 곳 우클릭: 가상점(수선의 발)에서 끊기. 나누기만 하고 조각을 색으로 보여 줘요',
     want:t=>!t.grps.length?{grp:CURVES,p:'끊을 요소를 선택하세요 (1번째)'+GRPHELP}:{grp:ALL,vpt:true,p:t.vpts.length?'원은 가상점이 2개 필요해요 — 빈 곳을 한 번 더 우클릭하세요':'끊는 기준을 선택하세요 (2번째, 그대로 남음) — 또는 빈 곳 우클릭: 가상점에서 끊기'},
