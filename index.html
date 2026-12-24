@@ -54,8 +54,9 @@ button,select,input{font:inherit;color:inherit}
   <h1>기하 작도기</h1>
   <div class="grp"><span>파일</span>
     <button class="b" id="bNew">새로</button>
-    <button class="b" id="bOpen">열기</button>
-    <button class="b" id="bSave">저장(JSON)</button>
+    <button class="b" id="bOpen" title="도면 파일(.json)을 골라 바로 열기">열기</button>
+    <button class="b" id="bSave" title="지금 도면을 .json 파일로 바로 내려받기">저장</button>
+    <button class="b" id="bText" title="도면을 글자(JSON)로 복사하거나, 붙여 넣어 불러오기">글자로</button>
     <button class="b" id="bSvg">SVG</button>
     <input type="file" id="fileIn" accept=".json,application/json" hidden>
   </div>
@@ -1743,15 +1744,24 @@ $('#bIso').onclick=()=>{if(swapMode)return;const ids=[...sel];if(!ids.length)ret
 $('#bShowAll').onclick=()=>{const n=doc.objs.filter(o=>o.hidden).length;if(!n)return toast('감춘 객체가 없어요');change(()=>{doc.objs.forEach(o=>o.hidden=false);});if(swapMode){swapMode=false;updateButtons();render();}toast(`${n}개 모두 보이게 함`);};
 $('#bSwap').onclick=()=>{swapMode=!swapMode;sel.clear();if(swapMode)setTool('select');updateButtons();updatePrompt();updatePanels();render();};
 $('#bNew').onclick=()=>{if(!doc.objs.length)return;change(()=>{doc.objs=[];});toast('새 도면 (실행 취소로 되돌릴 수 있어요)');};
-$('#bSave').onclick=()=>openDlg('save','도면 저장 (JSON)','아래 내용을 복사해 .json 파일이나 메모에 보관하세요. 작업 내용은 이 브라우저에도 자동 저장됩니다.',JSON.stringify(doc,null,1),false);
+let dlNS=null;try{if(window.claude&&window.claude.use)window.claude.use('downloads').then(n=>{dlNS=n;}).catch(()=>{});}catch(e){}
+function loadText(txt){try{const d=JSON.parse(txt);if(!d||!Array.isArray(d.objs))throw 0;const s=snapshot();loadDoc(d);pushUndo(s);sel.clear();closeDlg();afterChange();fitView();toast('불러왔어요 (실행 취소로 이전 도면으로 돌아갈 수 있어요)');return true;}catch(e){toast('도면 파일(JSON) 형식이 올바르지 않아요');return false;}}
+$('#bSave').onclick=()=>{
+  const t=new Date(),z=n=>String(n).padStart(2,'0'),name=`기하작도-${t.getFullYear()}${z(t.getMonth()+1)}${z(t.getDate())}-${z(t.getHours())}${z(t.getMinutes())}.json`;
+  const txt=JSON.stringify(doc,null,1);
+  if(dlNS){dlNS.save({filename:name,data:txt}).then(()=>toast(`${name} 저장`)).catch(()=>toast('저장을 취소했거나 못 했어요 — 「글자로」로 복사할 수 있어요'));return;}
+  try{const url=URL.createObjectURL(new Blob([JSON.stringify(doc,null,1)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);
+    toast(`${name} 내려받기 — 안 받아지면 「글자로」를 쓰세요`);}
+  catch(e){openDlg('save','도면 저장 (JSON)','파일로 내려받지 못했어요. 아래 내용을 복사해 .json 파일로 보관하세요.',JSON.stringify(doc,null,1),false);}
+};
+$('#bText').onclick=()=>openDlg('load','도면 글자(JSON)','지금 도면이 들어 있어요. 「복사」로 보관하거나, 저장해 둔 JSON을 붙여 넣고 「이 내용 불러오기」를 누르세요.',JSON.stringify(doc,null,1),true);
 $('#bSvg').onclick=()=>openDlg('svg','SVG 내보내기','현재 화면 영역을 SVG로 만든 코드입니다. 복사해서 .svg 파일로 저장하거나 문서에 붙여 넣으세요.',toSvg(),false);
-$('#bOpen').onclick=()=>openDlg('load','도면 불러오기','저장해 둔 JSON을 붙여 넣고 「이 내용 불러오기」를 누르세요. 파일에서 열려면 아래 「파일 선택」을 쓰세요.','',true);
+$('#bOpen').onclick=()=>{$('#fileIn').dataset.direct='1';$('#fileIn').click();};
 $('#dlgClose').onclick=closeDlg;
 $('#dlgCopy').onclick=async()=>{try{await navigator.clipboard.writeText($('#dlgX').value);toast('복사했어요');}catch(e){$('#dlgX').select();toast('Ctrl+C로 복사하세요');}};
-$('#dlgLoad').onclick=()=>{try{const d=JSON.parse($('#dlgX').value);const s=snapshot();loadDoc(d);pushUndo(s);sel.clear();closeDlg();afterChange();fitView();toast('불러왔어요');}catch(e){toast('JSON 형식이 올바르지 않아요');}};
+$('#dlgLoad').onclick=()=>loadText($('#dlgX').value);
 $('#dlgP').insertAdjacentHTML('afterend','');
-{const fb=document.createElement('button');fb.className='b';fb.textContent='파일 선택';fb.onclick=()=>$('#fileIn').click();$('#dlgLoad').before(fb);fb.id='dlgFile';}
-$('#fileIn').onchange=async e=>{const f=e.target.files[0];if(!f)return;$('#dlgX').value=await f.text();e.target.value='';};
+$('#fileIn').onchange=async e=>{const f=e.target.files[0];e.target.dataset.direct='';if(!f)return;const txt=await f.text();e.target.value='';loadText(txt);};
 const _open=openDlg;
 $('#analysisDummy');
 $('#tA').addEventListener('click',async e=>{
