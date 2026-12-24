@@ -130,7 +130,8 @@ button,select,input{font:inherit;color:inherit}
   <h3>옵션</h3>
   <div id="opts">
     <label><input type="checkbox" id="oExt"> 교점: 연장선까지</label>
-    <label><input type="checkbox" id="oKeep"> 이동·회전·대칭 시 원본 유지</label>
+    <label><input type="checkbox" id="oAnnVal"> 표시에 각도·길이 값도 보이기</label>
+    <label><input type="checkbox" id="oKeep" checked> 이동·회전·대칭 시 원본 유지</label>
     <label><input type="checkbox" id="nPt" checked> 점 이름 표시</label>
     <label><input type="checkbox" id="nLin"> 선 이름 표시</label>
     <label><input type="checkbox" id="nCirc"> 원 이름 표시</label>
@@ -153,7 +154,7 @@ button,select,input{font:inherit;color:inherit}
     <b>A</b> 점 이름으로 그 점 위치<br>
     <b>숫자</b> 마지막 점에서 마우스 쪽으로 그 거리 (값을 묻는 단계에서는 그 값)<br>
     <b>sqrt(2)</b>, <b>pi</b> 계산식도 넣을 수 있음<br>
-    선 도구에서 <b>@5,3</b> 마지막 선에서 간격 5로 평행선 3개 (<b>@5</b>는 1개, 우클릭: 반대쪽)
+    직선 도구에서 첫 점 전에 <b>2,3</b> y=2x+3 직선
   </div>
 </aside>
 <div id="tw" role="separator" aria-orientation="vertical" aria-label="메뉴 폭 조절" title="끌어서 메뉴 폭 조절 (두 번 클릭: 기본 폭)"></div>
@@ -457,11 +458,12 @@ function allPieces(o,params){
 const GKEYS=['x','y','a','b','p','d','c','r','a0','sw'];
 const DEF_STYLE={pcolor:null,lcolor:null,width:1.5,dash:'solid',psize:5,pshape:'dot'};
 const defStyle=type=>{const d=doc.def;return{color:type==='point'?d.pcolor:d.lcolor,width:d.width,dash:d.dash,psize:d.psize,pshape:d.pshape};};
-let doc={objs:[],seq:1,def:{...DEF_STYLE}};
+let doc={objs:[],anns:[],seq:1,def:{...DEF_STYLE}};
 let sel=new Set(), swapMode=false;
-const opts={grid:true,snap:true,gsnap:false,ext:false,keep:false,aux:true,prec:3,names:{point:true,lin:false,circ:false},filter:'all'};
+const opts={grid:true,snap:true,gsnap:false,ext:false,keep:true,aux:true,prec:3,names:{point:true,lin:false,circ:false},filter:'all'};
 const hist={u:[],r:[]};
 const byId=id=>doc.objs.find(o=>o.id===id);
+const annById=id=>(doc.anns||[]).find(a=>a.id===id);
 const kindOf=o=>o.type==='point'?'point':isLin(o)?'lin':'circ';
 const TYPE_KO={point:'점',segment:'선분',line:'직선',ray:'반직선',circle:'원',arc:'원호'};
 
@@ -487,16 +489,19 @@ function snapshot(){return JSON.stringify(doc);}
 function pushUndo(s){hist.u.push(s);if(hist.u.length>300)hist.u.shift();hist.r=[];}
 function change(fn){const s=snapshot();const ok=fn();if(ok!==false){pushUndo(s);afterChange();}return ok;}
 function afterChange(){
-  for(const id of [...sel])if(!byId(id))sel.delete(id);
-  save();updatePanels();render();
+  if(!doc.anns)doc.anns=[];
+  doc.anns=doc.anns.filter(a=>a.refs.every(id=>byId(id)));   // 대상이 지워지면 표시도 함께
+  for(const id of [...sel])if(!byId(id)&&!annById(id))sel.delete(id);
+  save();updatePanels();render();if(T)updatePrompt();
 }
-function undo(){live=null;flip=null;if(!hist.u.length)return toast('되돌릴 작업이 없어요');hist.r.push(snapshot());doc=JSON.parse(hist.u.pop());sel.clear();resetToolState();afterChange();}
-function redo(){live=null;flip=null;if(!hist.r.length)return toast('다시 실행할 작업이 없어요');hist.u.push(snapshot());doc=JSON.parse(hist.r.pop());sel.clear();resetToolState();afterChange();}
+function undo(){live=null;flip=null;annLast=null;if(!hist.u.length)return toast('되돌릴 작업이 없어요');hist.r.push(snapshot());doc=JSON.parse(hist.u.pop());sel.clear();resetToolState();afterChange();}
+function redo(){live=null;flip=null;annLast=null;if(!hist.r.length)return toast('다시 실행할 작업이 없어요');hist.u.push(snapshot());doc=JSON.parse(hist.r.pop());sel.clear();resetToolState();afterChange();}
 function save(){try{localStorage.setItem('geodraft-doc',snapshot());}catch(e){}}
 function loadDoc(d){
   if(!d||!Array.isArray(d.objs))throw new Error('형식 오류');
   const od=d.def||{},nd={...DEF_STYLE,...od};if('color'in od&&!('pcolor'in od)){nd.pcolor=od.color;nd.lcolor=od.color;}delete nd.color;
-  doc={objs:d.objs,seq:d.seq||d.objs.reduce((m,o)=>Math.max(m,o.id+1),1),def:nd};
+  const anns=Array.isArray(d.anns)?d.anns:[];
+  doc={objs:d.objs,anns,seq:d.seq||[...d.objs,...anns].reduce((m,o)=>Math.max(m,o.id+1),1),def:nd};
 }
 
 /* ================= 화면 ================= */
@@ -690,7 +695,7 @@ function extendTo(o,at,B){
 
 /* ================= 도구 상태 ================= */
 let T=null,cursor={x:0,y:0},cursorW={x:0,y:0},curSnap=null,hoverObj=null,shiftDown=false,spaceDown=false,lastPt=null,candHover=-1;
-let flash=new Map(),flashT=null,live=null,flip=null;   // flip: 방금 만든 것의 반대쪽 모양 {ids,sets:[원래,반대],k,msg}
+let flash=new Map(),flashT=null,live=null,flip=null,annLast=null;   // flip: 방금 만든 것의 반대쪽 모양 {ids,sets:[원래,반대],k,msg}
 const freshT=id=>({id,pts:[],objs:[],ats:[],grps:[],cur:[],els:[],nums:[],raw:null,side:null,cands:null,within:false,atMap:{},vpts:[]});
 function resetToolState(){if(!T)return;T=freshT(T.id);candHover=-1;}
 const hasProgress=()=>!!(T.pts.length||T.objs.length||T.grps.length||T.cur.length||T.els.length||T.side||T.cands||T.raw||T.nums.length||T.vpts.length);
@@ -718,6 +723,7 @@ function render(clean){
     if(col){halo(o,col);drawGeom(o,{...o.style,color:col,width:(o.style.width||1.5)+.8});}
     else drawGeom(o,{...o.style,color:colorOf(o)});
   }
+  drawAnns();
   if(!clean){
     if(hoverObj&&!roles.has(hoverObj.id))halo(hoverObj,C.acc,6);
     drawPreview();
@@ -827,6 +833,7 @@ function angRays(t,n){
   toast((n===2?`각 ${fmtA(g.th)}의 이등분선 생성`:`각 ${fmtA(g.th)}을(를) ${n}등분, 선 ${n-1}개 생성`)+' · 우클릭: 반대쪽 각');
 }
 const TOOLS={
+  annClear:{label:'표시 모두 지우기',tip:'작도는 남기고 표시(각·빗금·화살표·글자)만 모두 지움. 실행 취소로 되돌림',want:()=>({})},
   select:{label:'선택 / 분석',tip:'객체를 고르면 분석 패널에 성질과 관계가 나와요'},
   /* ----- 점 ----- */
   point:{label:'점',tip:'클릭·좌표로 점. 원·원호를 클릭하면 중심, 선분을 클릭하면 양 끝, 반직선을 클릭하면 시작점에 점',
@@ -891,7 +898,7 @@ const TOOLS={
     put:(t,i)=>{if(i.k==='num'){if(!isFinite(i.v))return false;const b=t.pts[0];let d=V.sub(cursorW,b);if(V.len(d)<1e-12)d={x:1,y:0};t.pts.push(V.add(b,V.mul(V.norm(d),i.v)));}else t.pts.push(V.P(i.p));},
     ready:t=>t.pts.length===2,
     done:t=>{if(V.eq(t.pts[0],t.pts[1]))return false;addObj({type:'segment',a:V.P(t.pts[0]),b:V.P(t.pts[1])});},chain:t=>({pts:[t.pts[1]]})},
-  line:{label:'직선 (두 점)',tip:'두 점을 지나는 직선',
+  line:{label:'직선 (두 점)',tip:'두 점을 지나는 직선. 첫 점 전에 a,b를 입력하면 y=ax+b 직선',
     want:t=>({pt:true,p:t.pts.length?'두 번째 점':'첫 번째 점'}),put:ptObjPut,ready:t=>t.pts.length===2,
     done:t=>{if(V.eq(t.pts[0],t.pts[1]))return false;addObj({type:'line',p:V.P(t.pts[0]),d:V.norm(V.sub(t.pts[1],t.pts[0]))});}},
   ray:{label:'반직선',tip:'시작점 → 지나는 점 (순서 있음)',
@@ -919,9 +926,9 @@ const TOOLS={
   parallel:{label:'평행선',tip:'기준 선 + 지나는 점 ('+FREE+')',
     want:t=>ptLinWant(t),put:ptObjPut,ready:ptObjReady,
     done:t=>{addObj({type:'line',p:V.P(t.pts[0]),d:V.P(linOf(t.objs[0]).d)},true);}},
-  parRep:{label:'평행선 (거리·개수)',tip:'기준 선 → 만들 쪽 클릭 → 거리, 개수',
-    want:t=>!t.objs.length?{types:LIN,p:'기준 선을 선택하세요'}:!t.side?{side:true,p:'평행선을 만들 쪽을 클릭하세요'}:{popup:'5 또는 5,3',p:'거리 또는 거리,개수를 입력하세요 — 거리만 넣으면 1개'},
-    put:(t,i)=>{if(i.k==='obj'){t.objs.push(i.o);return;}if(i.k==='side'){t.side=V.P(i.p);return;}
+  parRep:{label:'평행선 (거리·개수)',tip:'기준 선 → 만들 쪽의 빈 곳 우클릭 → 거리, 개수',
+    want:t=>!t.objs.length?{types:LIN,p:'기준 선을 선택하세요'}:!t.side?{vpt:true,p:'만들 쪽을 우클릭하세요'}:{popup:'5 또는 5,3',p:'거리 또는 거리,개수를 입력하세요 — 거리만 넣으면 1개'},
+    put:(t,i)=>{if(i.k==='obj'){t.objs.push(i.o);return;}if(i.k==='vpt'){t.side=V.P(i.p);return;}
       const ps=String(i.raw).split(',').map(evalNum),d=ps[0],n=ps.length>1?ps[1]:1;
       if(!(d>0)||!(n>=1)||n!==Math.round(n)||ps.length>2||n>200){toast('예: 5 (거리) 또는 5,3 (거리, 개수)');return false;}t.raw={d,n};},
     ready:t=>!!t.raw,
@@ -1035,11 +1042,20 @@ const TOOLS={
     put:(t,i)=>{if(i.k==='num'){const ps=String(i.raw).split(',').map(evalNum);if((ps.length!==2&&ps.length!==3)||!ps.every(isFinite)||(ps.length===3&&!(ps[2]>=1&&ps[2]<=500&&ps[2]===Math.round(ps[2]))))return toastF('예: 10,0 (한 번) 또는 10,0,3 (3개)');t.raw={v:{x:ps[0],y:ps[1]},n:ps[2]};return;}return grpPut(t,i);},
     ready:t=>t.pts.length===2||!!t.raw,
     done:t=>t.raw?(t.raw.n?doCopies(t.grps[0],k=>({k:'t',v:V.mul(t.raw.v,k)}),t.raw.n):doXform(t.grps[0],{k:'t',v:t.raw.v})):doXform(t.grps[0],{k:'t',v:V.sub(t.pts[1],t.pts[0])})},
-  rotate:{label:'회전',tip:'대상 → 회전 중심 → "각도,횟수" (횟수를 넣으면 원본은 두고 누적한 자리마다 복사)',
-    want:t=>!t.grps.length?{grp:ALL,p:'회전할 요소를 선택하세요'+GRPHELP}:!t.pts.length?{pt:true,p:'회전 중심 (2번째)'}:{popup:'각도 또는 각도,횟수',p:'회전 각도(,횟수)를 입력하세요 (도, 반시계 +)'},
-    put:(t,i)=>{if(i.k==='num'){const ps=String(i.raw).split(',').map(evalNum);if((ps.length!==1&&ps.length!==2)||!ps.every(isFinite)||(ps.length===2&&!(ps[1]>=1&&ps[1]<=360&&ps[1]===Math.round(ps[1]))))return toastF('예: 30 (한 번) 또는 30,4 (4개)');t.raw={a:ps[0]/DEG,n:ps[1]};return;}return grpPut(t,i);},
+  rotate:{label:'회전',tip:'대상 → 회전 중심 → "각도,횟수" 입력, 또는 점·선 2개로 각도 지정 (1번째 방향이 2번째 방향으로 가게 돎). 횟수를 넣으면 누적한 자리마다 복사',
+    want:t=>!t.grps.length?{grp:ALL,p:'회전할 요소를 선택하세요'+GRPHELP}:!t.pts.length?{pt:true,p:'회전 중심을 지정하세요'}:
+      t.els.length?{pt:true,types:LIN,p:'각도를 정할 2번째 점 또는 선을 고르세요 (2번째) — 1번째 방향이 이 방향으로 가게 돌아요'}:
+      {popup:'각도 또는 각도,횟수',pt:true,types:LIN,p:'회전 각도(,횟수)를 입력하거나, 각도를 정할 점·선 2개를 고르세요 (1번째)'},
+    put:(t,i)=>{
+      if(t.pts.length&&(i.k==='pt'||i.k==='obj')){const el=i.k==='pt'?{p:V.P(i.p)}:{o:i.o,at:V.P(i.at)};
+        if(el.p&&V.dist(el.p,t.pts[0])<1e-9)return toastF('회전 중심과 같은 점은 방향이 없어요');
+        if(el.o&&t.els[0]&&t.els[0].o&&t.els[0].o.id===el.o.id)return toastF('다른 선을 고르세요');
+        if(!t.els.length){t.els.push(el);return;}
+        const a=rotAngle(t.pts[0],t.els[0],el);if(a===null)return toastF('두 선이 평행해서 각이 없어요');
+        t.els.push(el);t.raw={a};return;}
+      if(i.k==='num'){const ps=String(i.raw).split(',').map(evalNum);if((ps.length!==1&&ps.length!==2)||!ps.every(isFinite)||(ps.length===2&&!(ps[1]>=1&&ps[1]<=360&&ps[1]===Math.round(ps[1]))))return toastF('예: 30 (한 번) 또는 30,4 (4개)');t.raw={a:ps[0]/DEG,n:ps[1]};return;}return grpPut(t,i);},
     ready:t=>!!t.raw,
-    done:t=>t.raw.n?doCopies(t.grps[0],k=>({k:'r',c:t.pts[0],a:t.raw.a*k}),t.raw.n):doXform(t.grps[0],{k:'r',c:t.pts[0],a:t.raw.a})},
+    done:t=>{if(Math.abs(normAng(t.raw.a))<1e-12)return toastF('두 방향이 같아서 돌 각이 없어요');return t.raw.n?doCopies(t.grps[0],k=>({k:'r',c:t.pts[0],a:t.raw.a*k}),t.raw.n):doXform(t.grps[0],{k:'r',c:t.pts[0],a:t.raw.a});}},
   mirror:{label:'대칭',tip:'대상 → 대칭축 선(선대칭) 또는 중심 점(점대칭). 좌표 입력·빈 곳 우클릭도 중심으로 받음',
     want:t=>!t.grps.length?{grp:ALL,p:'대칭할 요소를 선택하세요'+GRPHELP}:{types:LIN,pt:true,ptOnly:true,vpt:true,p:'대칭축 선 또는 대칭 중심 점을 선택하세요 (2번째, 좌표 입력·빈 곳 우클릭도 중심)'},
     put:(t,i)=>{if(i.k==='vpt'||i.k==='pt'){t.pts.push(V.P(i.p));return;}return grpPut(t,i);},
@@ -1061,6 +1077,21 @@ const TOOLS={
         if(!gaps.length)g={type:'circle',c:V.P(A.c),r:A.r};
         else{const G=gaps.reduce((x,y)=>y[1]>x[1]?y:x);g={type:'arc',c:V.P(A.c),r:A.r,a0:normAng(A.a0+G[0]+G[1]),sw:TAU-G[1]};}}
       setGeom(A,g);doc.objs=doc.objs.filter(o=>o.id!==B.id);sel.delete(B.id);toast(g.type==='circle'?'원호 두 개가 한 바퀴를 덮어 원으로 합쳤어요':'하나로 합쳤어요');}},
+  annAng:{label:'각 표시',tip:'두 선 ('+FREE+') → 사이각에 원호. 어느 쪽 각인지는 두 선을 클릭한 쪽. 90°면 직각 표시. 만든 직후 우클릭: 개수 1→2→3',
+    want:t=>({types:LIN,p:t.objs.length?'두 번째 선을 각의 변 쪽에서 클릭하세요':'각을 이루는 두 선을 각의 변 쪽에서 클릭하세요 ('+FREE+')'}),
+    put:(t,i)=>{if(t.objs.length&&t.objs[0].id===i.o.id)return toastF('다른 선을 고르세요');if(t.objs.length&&!interLL(t.objs[0],i.o,true).length)return toastF('두 선이 평행해서 각이 없어요');t.objs.push(i.o);t.ats.push(V.P(i.at));},
+    ready:t=>t.objs.length===2,
+    done:t=>{const[A,B]=t.objs,X=interLL(A,B,true)[0].pt;const a=addAnn({kind:'ang',refs:[A.id,B.id],sides:[sideOf(A,t.ats[0],X),sideOf(B,t.ats[1],X)],n:1});const g=annAngle(a);toast(`각 표시 (${fmtA(g.th)})`+(g.right?' — 직각':' · 우클릭: 개수 바꾸기'));}},
+  annLen:{label:'같은 길이 표시',tip:'선분을 클릭하면 가운데에 빗금. 만든 직후 우클릭: 개수 1→2→3',
+    want:t=>({types:['segment'],p:'빗금을 넣을 선분을 클릭하세요'}),put:(t,i)=>{t.objs.push(i.o);},ready:t=>t.objs.length===1,
+    done:t=>{addAnn({kind:'len',refs:[t.objs[0].id],n:1});toast('같은 길이 표시 · 우클릭: 개수 바꾸기');}},
+  annPar:{label:'평행 표시',tip:'선을 클릭하면 화살표(>). 만든 직후 우클릭: 개수 1→2→3',
+    want:t=>({types:LIN,p:'화살표를 넣을 선을 클릭하세요'}),put:(t,i)=>{t.objs.push(i.o);t.ats.push(V.P(i.at));},ready:t=>t.objs.length===1,
+    done:t=>{const o=t.objs[0],L=linOf(o);addAnn({kind:'par',refs:[o.id],tp:V.dot(V.sub(t.ats[0],L.p),L.d),n:1});toast('평행 표시 · 우클릭: 개수 바꾸기');}},
+  annTxt:{label:'글자',tip:'자리를 클릭하고 글자 입력 (α, θ, 5cm 등)',
+    want:t=>!t.pts.length?{pt:true,p:'글자를 넣을 자리를 클릭하세요'}:{popup:'예: α, θ, 5cm',p:'넣을 글자를 입력하세요'},
+    put:(t,i)=>{if(i.k==='pt'){t.pts.push(V.P(i.p));return;}if(i.k!=='num')return false;const x=String(i.raw||'').trim();if(!x)return toastF('글자를 입력하세요');t.raw=x.slice(0,40);},
+    ready:t=>!!t.raw,done:t=>{addAnn({kind:'txt',refs:[],pos:t.pts[0],text:t.raw});annLast=null;}},
   del:{label:'삭제',tip:'고른 요소를 지움',
     want:t=>({grp:ALL,p:'지울 요소를 선택하세요'+GRPHELP}),put:grpPut,ready:t=>t.grps.length===1,
     done:t=>{const ids=t.grps[0];doc.objs=doc.objs.filter(o=>!ids.includes(o.id));toast(`${ids.length}개 삭제`);}},
@@ -1088,6 +1119,14 @@ function doBreak(t){
   }
   return breakObjs(plan,fail);
 }
+/* 회전 각: 중심 C에서 본 1번째 방향 → 2번째 방향 (점: 중심→점, 선: 클릭한 쪽) */
+function rotAngle(C,e1,e2){
+  const dirOf=(e,other)=>{if(e.p)return V.sub(e.p,C);const a=linOf(e.o);let base;
+    if(other&&other.o){const r=interLL(e.o,other.o,true)[0];if(!r)return null;base=r.pt;}else base=V.add(a.p,V.mul(a.d,V.dot(V.sub(C,a.p),a.d)));
+    let v=V.sub(e.at,base);if(V.len(v)<1e-9)v=a.d;return v;};
+  const d1=dirOf(e1,e2),d2=dirOf(e2,e1);if(!d1||!d2)return null;
+  return Math.atan2(d2.y,d2.x)-Math.atan2(d1.y,d1.x);
+}
 function doCopies(ids,Xk,n){
   const os=ids.map(byId).filter(Boolean);
   for(let k=1;k<=n;k++)for(const o of os){const c=addObj(xGeom(o,Xk(k)));c.style={...o.style};if(o.aux)c.aux=true;}
@@ -1102,25 +1141,54 @@ function doXform(ids,X){
 /* ===== 선 도구의 @거리,개수: 마지막 선에 평행선 ===== */
 const LINE_TOOLS=new Set(['segment','line','ray','hline','vline','lineAng','lineRef','parallel','parRep','parDiv','perp','bisector','angbis','angdiv','tangent']);
 const isLineTool=id=>LINE_TOOLS.has(id);
-function lastLine(){let b=null;for(const o of doc.objs)if(isLin(o)&&o.hidden===swapMode&&(!b||o.id>b.id))b=o;return b;}
-function parseAt(s){const m=/^@\s*([^,<]+?)\s*(?:,\s*([^,<]+?)\s*)?$/.exec(s);if(!m)return null;const d=evalNum(m[1]),n=m[2]===undefined?1:evalNum(m[2]);
-  if(!isFinite(d)||Math.abs(d)<1e-12||!(n>=1&&n<=200&&n===Math.round(n)))return null;return{d,n};}
-function atGeoms(L,q,side){const a=linOf(L),nrm=V.perp(a.d),sg=(Math.sign(V.dot(V.sub(cursorW,a.p),nrm))||1)*side,out=[];
-  for(let k=1;k<=q.n;k++)out.push(xGeom(L,{k:'t',v:V.mul(nrm,sg*k*q.d)}));return out;}
-function atParallel(s){
-  const q=parseAt(s);if(!q)return toast('선 도구에서는 @거리 또는 @거리,개수만 넣을 수 있어요 (예: @5, @5,3)');
-  const L=lastLine();if(!L)return toast('기준이 될 선(선분·직선·반직선)이 아직 없어요');
-  resetToolState();const sn=snapshot(),ids=[];
-  for(const g of atGeoms(L,q,1)){const c=addObj(g);if(L.type==='segment')c.style={...L.style};ids.push(c.id);}
-  pushUndo(sn);setFlip(ids,atGeoms(L,q,-1),'반대쪽');
-  afterChange();updatePrompt();toast(`${L.name}에 평행선 ${q.n}개 (간격 ${fmtN(Math.abs(q.d))}) · 우클릭: 반대쪽`);
+
+/* ================= 표시(애노테이션): 각·같은 길이·평행·글자. 대상을 기억해 따라감 ================= */
+const annVisible=a=>a.refs.length?a.refs.every(id=>{const o=byId(id);return o&&o.hidden===swapMode;}):!!a.hidden===swapMode;
+function annAngle(a){
+  const[o1,o2]=a.refs.map(byId);if(!o1||!o2)return null;const r=interLL(o1,o2,true)[0];if(!r)return null;
+  const d1=V.mul(linOf(o1).d,a.sides[0]),d2=V.mul(linOf(o2).d,a.sides[1]);let a0=Math.atan2(d1.y,d1.x),th=normAng(Math.atan2(d2.y,d2.x)-a0);
+  if(th>Math.PI){a0=Math.atan2(d2.y,d2.x);th=TAU-th;}return{X:r.pt,a0,th,right:Math.abs(th-Math.PI/2)<1e-7};
 }
+/* 화면 좌표의 그리기 조각: {d: SVG 경로, t: 글자, x, y, anchor} */
+function annPrims(a){
+  const f=v=>+v.toFixed(2),out=[],n=a.n||1;
+  if(a.kind==='ang'){const g=annAngle(a);if(!g)return null;const X=S(g.X),u=t=>({x:Math.cos(t),y:-Math.sin(t)});
+    if(g.right){const s=13,u1=u(g.a0),u2=u(g.a0+g.th);out.push({d:`M${f(X.x+u1.x*s)} ${f(X.y+u1.y*s)}L${f(X.x+(u1.x+u2.x)*s)} ${f(X.y+(u1.y+u2.y)*s)}L${f(X.x+u2.x*s)} ${f(X.y+u2.y*s)}`});}
+    else for(let k=0;k<n;k++){const R=20+k*4,p0=u(g.a0),p1=u(g.a0+g.th);out.push({d:`M${f(X.x+p0.x*R)} ${f(X.y+p0.y*R)}A${R} ${R} 0 0 0 ${f(X.x+p1.x*R)} ${f(X.y+p1.y*R)}`});}
+    const m=u(g.a0+g.th/2),R=20+(n-1)*4;a._anchor={x:X.x+m.x*(g.right?13:R),y:X.y+m.y*(g.right?13:R)};
+    if(opts.annVal)out.push({t:fmtA(g.th),x:X.x+m.x*(R+16),y:X.y+m.y*(R+16)+4,c:true});return out;}
+  if(a.kind==='len'||a.kind==='par'){const o=byId(a.refs[0]);if(!o)return null;const L=linOf(o);
+    const M=S(o.type==='segment'?V.lerp(o.a,o.b,.5):V.add(L.p,V.mul(L.d,a.tp||0))),u={x:L.d.x,y:-L.d.y},nv={x:-u.y,y:u.x};a._anchor=M;
+    for(let k=0;k<n;k++){const off=(k-(n-1)/2)*(a.kind==='len'?4.5:6),c={x:M.x+u.x*off,y:M.y+u.y*off};
+      if(a.kind==='len')out.push({d:`M${f(c.x-nv.x*6+u.x*1.5)} ${f(c.y-nv.y*6+u.y*1.5)}L${f(c.x+nv.x*6-u.x*1.5)} ${f(c.y+nv.y*6-u.y*1.5)}`});
+      else out.push({d:`M${f(c.x-u.x*5+nv.x*5)} ${f(c.y-u.y*5+nv.y*5)}L${f(c.x)} ${f(c.y)}L${f(c.x-u.x*5-nv.x*5)} ${f(c.y-u.y*5-nv.y*5)}`});}
+    if(opts.annVal&&a.kind==='len'&&o.type==='segment')out.push({t:fmtN(V.dist(o.a,o.b)),x:M.x+nv.x*16,y:M.y+nv.y*16+4,c:true});return out;}
+  if(a.kind==='txt'){const P=S(a.pos);a._anchor={x:P.x+String(a.text).length*4,y:P.y-5};out.push({t:a.text,x:P.x,y:P.y,big:true});return out;}
+  return null;
+}
+function drawAnns(){
+  for(const a of doc.anns||[]){if(!annVisible(a))continue;const pr=annPrims(a);if(!pr)continue;const col=sel.has(a.id)&&T.id==='select'||(annLast&&annLast===a.id)?C.acc:C.ink;
+    ctx.save();ctx.strokeStyle=col;ctx.fillStyle=col;ctx.lineWidth=1.6;ctx.setLineDash([]);ctx.lineCap='round';ctx.lineJoin='round';
+    for(const q of pr){if(q.d)ctx.stroke(new Path2D(q.d));else{ctx.font=q.big?'15px Inter,"Malgun Gothic",sans-serif':'12px Inter,"Malgun Gothic",sans-serif';ctx.textAlign=q.c?'center':'left';ctx.fillText(q.t,q.x,q.y);}}
+    ctx.restore();}
+}
+function annHit(sp){let best=null,bd=12;for(const a of doc.anns||[]){if(!annVisible(a))continue;if(!annPrims(a)||!a._anchor)continue;const d=Math.hypot(a._anchor.x-sp.x,a._anchor.y-sp.y)-(a.kind==='txt'?String(a.text).length*4:0);if(d<bd){bd=d;best=a;}}return best;}
+function annWarn(){
+  const msg=[],grp=k=>{const m=new Map();for(const a of doc.anns||[])if(a.kind===k&&annVisible(a)){const o=byId(a.refs[0]);if(o)(m.get(a.n||1)||m.set(a.n||1,[]).get(a.n||1)).push(o);}return m;};
+  for(const[n,os]of grp('len')){const ls=os.filter(o=>o.type==='segment').map(o=>V.dist(o.a,o.b));if(ls.length>1&&Math.max(...ls)-Math.min(...ls)>1e-7*Math.max(1,...ls))msg.push(`빗금 ${n}개 표시끼리 길이가 달라요`);}
+  for(const[n,os]of grp('par')){const ds=os.map(o=>linOf(o).d);if(ds.some(d=>Math.abs(V.cross(d,ds[0]))>1e-9))msg.push(`화살표 ${n}개 표시끼리 평행하지 않아요`);}
+  return msg;
+}
+function addAnn(a){a.id=doc.seq++;doc.anns.push(a);annLast=a.id;return a;}
+function cycleAnn(){const a=annById(annLast);if(!a||a.kind==='txt')return;const g=a.kind==='ang'?annAngle(a):null;if(g&&g.right)return toast('직각 표시는 개수가 없어요');
+  a.n=(a.n||1)%3+1;save();render();updatePrompt();toast(`개수 ${a.n}`);}
+const sideOf=(o,at,X)=>{const d=linOf(o).d,v=V.dot(V.sub(at,X),d);return v<0?-1:1;};
 
 /* ================= 도구 진행 ================= */
 const want=()=>T.id==='select'?{}:T.cands?{cand:true,p:`후보 ${T.cands.length}개 중 원하는 원을 클릭하세요 (Esc 취소)`}:(TOOLS[T.id].want(T)||{});
 function feed(i){
   const tool=TOOLS[T.id];if(!tool||!tool.put)return;
-  clearFlash();live=null;flip=null;
+  clearFlash();live=null;flip=null;annLast=null;
   const n0=T.pts.length;
   if(tool.put(T,i)===false){updatePrompt();render();return;}
   if(T.pts.length>n0)lastPt=V.P(T.pts[T.pts.length-1]);
@@ -1146,7 +1214,7 @@ function highlightMenu(){
 function setTool(id){
   if(swapMode&&id!=='select'){toast('감춘 화면에서는 선택만 할 수 있어요');return;}
   const pre=[...sel];
-  T=freshT(id);clearFlash();candHover=-1;live=null;flip=null;
+  T=freshT(id);clearFlash();candHover=-1;live=null;flip=null;annLast=null;
   if(id!=='select'){
     sel.clear();
     const w=want();
@@ -1162,7 +1230,7 @@ function onEnter(){
   if(hasProgress()){resetToolState();updatePrompt();render();}
 }
 function onEsc(){
-  live=null;flip=null;
+  live=null;flip=null;annLast=null;
   if(T.id!=='select'&&hasProgress())resetToolState();
   else if(T.id!=='select')setTool('select');
   else sel.clear();
@@ -1175,8 +1243,10 @@ function updatePrompt(){
   if(T.id==='select')h+=swapMode?'감춘 객체를 고른 뒤 「보이기」를 누르세요':'객체를 클릭(Shift: 추가)하거나 드래그로 선택 — 1~3개를 고르면 분석이 표시됩니다';
   else{if(w.p)h+='— '+esc(w.p);if(w.grp&&T.cur.length)h+=` <em>(${T.cur.length}개 고름 · Shift를 떼거나 Enter로 확정)</em>`;
     if(flip&&!hasProgress())h+=` <em>· 우클릭: ${esc(flip.msg)}</em>`;
+    else if(annLast&&!hasProgress()&&/^ann/.test(T.id))h+=' <em>· 우클릭: 개수 바꾸기</em>';
     else if(T.id==='angdiv'&&T.objs.length===2)h+=' <em>· 우클릭: 반대쪽 각</em>';
-    else if(isLineTool(T.id)&&!hasProgress())h+=' <em>· @거리,개수: 마지막 선에 평행선</em>';}
+    else if(T.id==='line'&&!hasProgress())h+=' <em>· a,b 입력: y=ax+b 직선</em>';}
+  const aw=annWarn();if(aw.length)h+=` <em style="color:var(--acc2)">· ⚠ ${esc(aw.join(' · '))}</em>`;
   $('#prompt').innerHTML=h;
   const ask=$('#ask');
   if(w.popup){
@@ -1289,9 +1359,7 @@ function drawOverlay(items){
 /* ================= 미리보기 ================= */
 function drawPreview(){
   if(T.id==='select')return;
-  if(isLineTool(T.id)){const L=lastLine(),v=$('#cmd').value.trim();
-    if(L&&!hasProgress())halo(L,C.acc2,5);
-    if(L&&v[0]==='@'){const q=parseAt(v);if(q){atGeoms(L,q,1).forEach(x=>drawGeom(x,{color:C.ok,width:1.3,dash:'dash'}));return;}}}
+
   const w=want(),cp=curSnap?curSnap.pt:cursorW,P=T.pts,tmp={color:C.ok,width:1.3,dash:'dash'},keep={color:C.ok,width:3,dash:'solid'};
   const g=x=>x&&drawGeom(x,tmp),ho=hoverObj;
   if(T.cands){T.cands.forEach((c,k)=>drawGeom(c,k===candHover?{color:C.acc2,width:2.6,dash:'solid'}:tmp));return;}
@@ -1333,7 +1401,9 @@ function drawPreview(){
     case'move':if(P.length===1){const X={k:'t',v:V.sub(cp,P[0])};T.grps[0].map(byId).filter(Boolean).forEach(o=>g(xGeom(o,X)));g({type:'segment',a:P[0],b:cp});}break;
     case'mirror':if(T.grps.length===1){let X=null;if(curSnap&&curSnap.kind==='점')X={k:'r',c:curSnap.pt,a:Math.PI};else if(ho&&isLin(ho)){const a=linOf(ho);X={k:'m',p:a.p,d:a.d};}
       if(X)T.grps[0].map(byId).filter(Boolean).forEach(o=>g(xGeom(o,X)));}break;
-    case'rotate':if(P.length===1){const c=S(P[0]);ctx.strokeStyle=C.ok;ctx.beginPath();ctx.arc(c.x,c.y,6,0,TAU);ctx.stroke();}break;
+    case'rotate':if(P.length===1){const c=S(P[0]);ctx.strokeStyle=C.ok;ctx.beginPath();ctx.arc(c.x,c.y,6,0,TAU);ctx.stroke();
+      if(T.els.length===1){const el=curSnap?{p:curSnap.pt}:ho&&isLin(ho)?{o:ho,at:closestOn(ho,cursorW)}:null;
+        if(el&&!(el.p&&V.dist(el.p,P[0])<1e-9)){const a=rotAngle(P[0],T.els[0],el);if(a!==null){const X={k:'r',c:P[0],a};T.grps[0].map(byId).filter(Boolean).forEach(o=>g(xGeom(o,X)));}}}}break;
     case'trimM':if(T.objs.length===1&&!T.pts.length&&ho&&ho.id!==T.objs[0].id){const gA=trimTo(T.objs[0],T.ats[0],ho),gB=trimTo(ho,closestOn(ho,cursorW),T.objs[0]);if(gA)drawGeom(gA,keep);if(gB)drawGeom(gB,keep);}break;
     case'trim1':if(T.grps.length===1&&ho){for(const id of T.grps[0]){if(id===ho.id)continue;const o=byId(id);if(!o)continue;const gg=trimTo(o,T.atMap[id]||closestOn(o,cursorW),ho);if(gg)drawGeom(gg,keep);}}break;
     case'hline':g({type:'line',p:cp,d:{x:1,y:0}});break;
@@ -1473,7 +1543,9 @@ function submitCmd(){
     return toast('지금은 그 종류를 고를 수 없어요');
   }
   if(T.id==='select')return toast('선택 모드에서는 객체 이름을 입력하면 선택돼요');
-  if(isLineTool(T.id)&&s[0]==='@')return atParallel(s);
+  if(isLineTool(T.id)&&s[0]==='@')return toast('선 도구에서는 @ 입력을 쓰지 않아요 (좌표 x,y나 점 이름을 넣으세요)');
+  if(T.id==='line'&&!T.pts.length&&s.includes(',')&&!s.includes('<')){const ab=s.split(',').map(evalNum);   // y=ax+b
+    if(ab.length===2&&ab.every(isFinite)){change(()=>{addObj({type:'line',p:{x:0,y:ab[1]},d:V.norm({x:1,y:ab[0]})});});toast(`y=${fmtN(ab[0])}x${ab[1]<0?'−':'+'}${fmtN(Math.abs(ab[1]))} 직선 생성`);updatePrompt();return;}}
   if(w.num&&/%$/.test(s))return feed({k:'num',raw:s,v:NaN});
   let rel=false;if(s[0]==='@'){rel=true;s=s.slice(1);}
   const base=lastPt;
@@ -1539,11 +1611,13 @@ cv.addEventListener('pointerup',e=>{
 });
 function clickAt(sp,e){
   if(T.id==='select'){
+    const an=annHit(sp);if(an){if(e.shiftKey||e.ctrlKey||e.metaKey){sel.has(an.id)?sel.delete(an.id):sel.add(an.id);}else{sel.clear();sel.add(an.id);}updatePanels();render();return;}
     const o=pickAt(sp,allowedTypes(null,true));
     if(o){if(e.shiftKey||e.ctrlKey||e.metaKey){sel.has(o.id)?sel.delete(o.id):sel.add(o.id);}else{sel.clear();sel.add(o.id);}}
     else if(!e.shiftKey)sel.clear();
     updatePanels();render();return;
   }
+  if(T.id==='del'&&!T.cur.length){const an=annHit(sp);if(an){change(()=>{doc.anns=doc.anns.filter(x=>x.id!==an.id);});toast('표시 1개 삭제');return;}}
   const w=want();
   if(w.cand){chooseCand(Wd(sp));return;}
   if(w.grp){
@@ -1558,6 +1632,7 @@ cv.addEventListener('contextmenu',e=>{
   e.preventDefault();if(T.id==='select')return;
   if(T.id==='trimM'&&live&&!hasProgress()){toggleLive();return;}
   if(flip&&!hasProgress()){toggleFlip();return;}
+  if(annLast&&!hasProgress()&&/^ann/.test(T.id)){cycleAnn();return;}
   if(T.id==='angdiv'&&T.objs.length===2){T.altSide=!T.altSide;toast(T.altSide?'반대쪽 각을 나눠요':'원래 각을 나눠요');render();return;}
   if(want().vpt)feed({k:'vpt',p:Wd({x:e.offsetX,y:e.offsetY})});
 });
@@ -1595,7 +1670,7 @@ document.addEventListener('keyup',e=>{
 function delSel(){
   const ids=T.id==='select'?[...sel]:[];
   if(!ids.length){if(T.id==='select'||T.id==='del')return toast('삭제할 객체를 선택하세요');return setTool('del');}
-  change(()=>{doc.objs=doc.objs.filter(o=>!ids.includes(o.id));sel.clear();});
+  change(()=>{doc.objs=doc.objs.filter(o=>!ids.includes(o.id));doc.anns=(doc.anns||[]).filter(a=>!ids.includes(a.id));sel.clear();});
   toast(`${ids.length}개 삭제`);
 }
 function fitView(){
@@ -1620,6 +1695,8 @@ function toSvg(){
     else if(o.type==='arc'){const s=S(arcPt(o,o.a0)),e=S(arcPt(o,o.a0+o.sw)),R=f(o.r*view.s);out.push(`<path d="M${f(s.x)} ${f(s.y)} A${R} ${R} 0 ${o.sw>Math.PI?1:0} 0 ${f(e.x)} ${f(e.y)}" ${st}/>`);}
     if(opts.names[kindOf(o)]){const p=labelPos(o);if(p)out.push(`<text x="${f(p.x)}" y="${f(p.y)}" font-size="12" font-family="sans-serif" fill="${col(o)}">${esc(o.name)}</text>`);}
   }
+ for(const a of doc.anns||[]){if(a.refs.some(id=>{const o=byId(id);return!o||o.hidden;}))continue;const pr=annPrims(a);if(!pr)continue;
+    for(const q of pr)out.push(q.d?`<path d="${q.d}" stroke="#14110f" stroke-width="1.6" fill="none" stroke-linecap="round"/>`:`<text x="${q.x}" y="${q.y}" font-size="${q.big?15:12}" font-family="sans-serif" fill="#14110f"${q.c?' text-anchor="middle"':''}>${esc(q.t)}</text>`);}
   return`<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(W)}" height="${Math.round(H)}" viewBox="0 0 ${Math.round(W)} ${Math.round(H)}"><rect width="100%" height="100%" fill="#fff"/>${out.join('')}</svg>`;
 }
 let dlgMode='';
@@ -1666,10 +1743,16 @@ const ICON={
   trim1:'<path d="M18 3v18"/><path d="M3 9h9M3 15h18"/><path d="M12 9h6" class="al dsh"/><path d="M18 15h3" class="f"/>'+A(18,9,1.9)+A(18,15,1.9),
   brk:'<path d="M3 12h7"/><path d="M14 12H21" class="al"/><path d="M9.5 16l3-8M11.5 16l3-8" class="f"/>',
   move:'<path d="M12 3v18M3 12h18M12 3l-2.5 2.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5"/>',
-  rotate:'<path d="M19 12a7 7 0 1 1-2.05-4.95"/><path d="M17.5 3v4.2h-4.2"/>'+D(12,12,1.8),
+  rotate:'<g transform="matrix(-1 0 0 1 24 0)"><path d="M19 12a7 7 0 1 1-2.05-4.95"/><path d="M17.5 3v4.2h-4.2"/></g>'+D(12,12,1.8),
   mirror:'<path d="M8 2.5v11" class="f dsh"/><path d="M6.3 4.5L2 12h4.3z"/><path d="M9.7 4.5L14 12H9.7z" class="al"/><path d="M12.5 21.5l9-9" class="f dsh"/>'+D(12.5,21.5,1.8)+A(21.5,12.5,1.8)+'<circle cx="17" cy="17" r="1.2" fill="currentColor"/>',
   diamC:'<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17"/>'+D(3.5,12,2)+D(20.5,12,2)+A(12,12,1.8),
   join:'<path d="M2.5 12H9M15 12h6.5"/><path d="M9 12h6" class="al" stroke-dasharray="1.6 2"/>'+D(9,12,1.6)+D(15,12,1.6)+'<path d="M7 7.5l5 2.2 5-2.2" class="al"/>',
+  annAng:'<path d="M3 20H21M3 20L13 4"/><path d="M10 20A7 7 0 0 0 6.7 14.1" class="al"/><path d="M13.5 20A10.5 10.5 0 0 0 8.6 11.1" class="al"/>',
+  annLen:'<path d="M3 17L21 7"/><path d="M9.6 9.1l2 4.4M12.4 7.6l2 4.4" class="al"/>',
+  annPar:'<path d="M3 8H21M3 17H21"/><path d="M10 5.5L13 8L10 10.5M10 14.5L13 17L10 19.5" class="al"/>',
+  annTxt:'<path d="M5 19L10.5 5h1L17 19M7.3 14h7.4"/><path d="M19.5 4v6" class="al"/>',
+  annClear:'<path d="M3 20H14M3 20L10 7" class="f"/><path d="M7 20A4 4 0 0 0 5 16.5" class="f"/><path d="M14 6l7 7M21 6l-7 7" class="al"/>',
+  cat_an:'<path d="M3 20H21M3 20L13 4"/><path d="M10 20A7 7 0 0 0 6.7 14.1" class="al"/>',
   del:'<path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13"/><path d="M10.5 11v6M13.5 11v6" class="f"/>',
 };
 const MENU=[
@@ -1678,9 +1761,10 @@ const MENU=[
   {id:'ln',name:'선',tools:['|기본','segment','line','ray','hline','vline','|각도','lineAng','lineRef','|평행·수직','parallel','parRep','parDiv','perp','|이등분','bisector','angbis','angdiv','|원과 접하기','tangent']},
   {id:'ci',name:'원·원호',tools:['|원','circC','circ3','diamC','|원호','arcC','arc3']},
   {id:'ed',name:'편집',tools:['|다듬기','trimM','trim1','brk','join','|옮기기','move','rotate','mirror','|지우기','del']},
+  {id:'an',name:'표시',tools:['annAng','annLen','annPar','annTxt','annClear']},
 ];
 const svg=k=>`<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]||''}</svg>`;
-const CAT_DEFAULT={pt:'intersect',ln:'segment',ci:'circC',ed:'trimM'};
+const CAT_DEFAULT={pt:'intersect',ln:'segment',ci:'circC',ed:'trimM',an:'annAng'};
 let folded={};try{folded=JSON.parse(localStorage.getItem('geodraft-fold')||'{}')||{};}catch(e){}
 const saveFold=()=>{try{localStorage.setItem('geodraft-fold',JSON.stringify(folded));}catch(e){}};
 const tipOf=id=>{const t=TOOLS[id];return esc(t.label+(t.tip?'\n'+t.tip:''));};
@@ -1699,13 +1783,15 @@ $('#bFold').onclick=()=>{const all=MENU.filter(m=>m.id!=='sel').every(m=>folded[
 $('#subs').addEventListener('click',e=>{
   const f=e.target.closest('[data-fold]');if(f){setFold(f.dataset.fold,!folded[f.dataset.fold]);return;}
   const h=e.target.closest('[data-head]');if(h){const id=h.dataset.head;if(folded[id])setFold(id,false);setTool(CAT_DEFAULT[id]);return;}
-  const b=e.target.closest('[data-tool]');if(b)setTool(b.dataset.tool);});
+  const b=e.target.closest('[data-tool]');if(!b)return;
+  if(b.dataset.tool==='annClear'){if(!(doc.anns||[]).length)return toast('지울 표시가 없어요');const n=doc.anns.length;change(()=>{doc.anns=[];});return toast(`표시 ${n}개를 모두 지웠어요 (실행 취소로 되돌릴 수 있어요)`);}
+  setTool(b.dataset.tool);});
 $('#mtop').addEventListener('click',e=>{if(e.target.closest('[data-tool]'))setTool('select');});
 const hov=e=>{const b=e.target.closest('[data-tool]');const m=b&&MENU.find(x=>x.tools.includes(b.dataset.tool));$('#catName').textContent=b?(m.id==='sel'?'':m.name+' › ')+TOOLS[b.dataset.tool].label:(T?TOOLS[T.id].label:'');};
 $('#tools').addEventListener('mouseover',hov);
 $('#tools').addEventListener('mouseleave',()=>{$('#catName').textContent=T?TOOLS[T.id].label:'';});
 $('#askOk').onclick=submitAsk;
-$('#cmd').addEventListener('input',()=>{if(T&&isLineTool(T.id))render();});
+
 function renderDefBar(){
   const d=doc.def,pc=d.pcolor||C.ink,lc=d.lcolor||C.ink;
   $('#dPshape').value=d.pshape;$('#dDash').value=d.dash;$('#dWidth').value=d.width;$('#dPcolor').value=/^#/.test(pc)?pc:'#14110f';$('#dLcolor').value=/^#/.test(lc)?lc:'#14110f';
@@ -1748,7 +1834,7 @@ $('#bHide').onclick=()=>{
 $('#bIso').onclick=()=>{if(swapMode)return;const ids=[...sel];if(!ids.length)return toast('남길 객체를 선택하세요');change(()=>{doc.objs.forEach(o=>{if(!ids.includes(o.id))o.hidden=true;});});};
 $('#bShowAll').onclick=()=>{const n=doc.objs.filter(o=>o.hidden).length;if(!n)return toast('감춘 객체가 없어요');change(()=>{doc.objs.forEach(o=>o.hidden=false);});if(swapMode){swapMode=false;updateButtons();render();}toast(`${n}개 모두 보이게 함`);};
 $('#bSwap').onclick=()=>{swapMode=!swapMode;sel.clear();if(swapMode)setTool('select');updateButtons();updatePrompt();updatePanels();render();};
-$('#bNew').onclick=()=>{if(!doc.objs.length)return;change(()=>{doc.objs=[];});toast('새 도면 (실행 취소로 되돌릴 수 있어요)');};
+$('#bNew').onclick=()=>{if(!doc.objs.length&&!(doc.anns||[]).length)return;change(()=>{doc.objs=[];doc.anns=[];});toast('새 도면 (실행 취소로 되돌릴 수 있어요)');};
 let dlNS=null;try{if(window.claude&&window.claude.use)window.claude.use('downloads').then(n=>{dlNS=n;}).catch(()=>{});}catch(e){}
 function loadText(txt){try{const d=JSON.parse(txt);if(!d||!Array.isArray(d.objs))throw 0;const s=snapshot();loadDoc(d);pushUndo(s);sel.clear();closeDlg();afterChange();fitView();toast('불러왔어요 (실행 취소로 이전 도면으로 돌아갈 수 있어요)');return true;}catch(e){toast('도면 파일(JSON) 형식이 올바르지 않아요');return false;}}
 $('#bSave').onclick=()=>{
@@ -1799,6 +1885,7 @@ $('#sPshape').addEventListener('change',e=>applyStyle('pshape',e.target.value));
 $('#filter').onchange=e=>{opts.filter=e.target.value;};
 $('#oExt').onchange=e=>{opts.ext=e.target.checked;};
 $('#oKeep').onchange=e=>{opts.keep=e.target.checked;};
+$('#oAnnVal').onchange=e=>{opts.annVal=e.target.checked;render();};
 
 $('#nPt').onchange=e=>{opts.names.point=e.target.checked;render();};
 $('#nLin').onchange=e=>{opts.names.lin=e.target.checked;render();};
