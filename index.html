@@ -42,6 +42,8 @@ button,select,input{font:inherit;color:inherit}
 #opts select,#tools select{border:1px solid var(--line);border-radius:6px;background:var(--pane);padding:3px 4px;font-size:12.5px;width:100%}
 .help{font-size:11.5px;color:var(--mute);margin-top:10px;line-height:1.5}
 .help b{color:var(--ink);font-weight:500}
+.help .hh{display:block;margin-top:6px;color:var(--ink);font-weight:500}
+.help .ind{display:block;padding-left:9px}
 #stage{position:relative;overflow:hidden;background:var(--canvas)}
 #cv{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair;touch-action:none}
 #toast{position:absolute;left:50%;top:12px;transform:translateX(-50%);background:var(--ink);color:var(--pane);padding:7px 14px;border-radius:8px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s;max-width:90%}
@@ -57,8 +59,12 @@ button,select,input{font:inherit;color:inherit}
     <button class="b" id="bOpen" title="도면 파일(.json)을 골라 바로 열기">열기</button>
     <button class="b" id="bSave" title="지금 도면을 .json 파일로 바로 내려받기">저장</button>
     <button class="b" id="bText" title="도면을 글자(JSON)로 복사하거나, 붙여 넣어 불러오기">글자로</button>
-    <button class="b" id="bSvg">SVG</button>
     <input type="file" id="fileIn" accept=".json,application/json" hidden>
+  </div>
+  <div class="grp"><span>그림</span>
+    <button class="b" id="bPng" title="지금 화면 영역을 PNG 그림 파일로 내려받기 (화면의 2배 크기, 그리드 없이)">PNG</button>
+    <button class="b" id="bSvg" title="지금 화면 영역을 SVG 그림 파일로 내려받기 (확대해도 선명)">SVG</button>
+    <button class="b" id="bCopyImg" title="그림을 클립보드에 복사 → 한글·파워포인트 등에 Ctrl+V로 붙여 넣기">그림 복사</button>
   </div>
   <div class="grp"><span>편집</span>
     <button class="b" id="bUndo" title="Ctrl+Z">↶ 취소</button>
@@ -143,24 +149,7 @@ button,select,input{font:inherit;color:inherit}
     <label style="margin-top:6px">소수 자릿수
       <select id="oPrec" style="width:auto"><option>0</option><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option></select></label>
   </div>
-  <div class="help">
-    <b>클릭</b> 고르면 바로 확정<br>
-    <b>Shift+클릭</b> 여러 개 (Shift 떼면 확정)<br>
-    <b>드래그</b> 박스 선택, 놓으면 확정 (→ 완전 포함, ← 걸침)<br>
-    <b>Enter</b> 끝내기 / 다음<br>
-    <b>우클릭</b> 가상점 (다듬기·끊기), 자른 뒤 남는 쪽 바꾸기<br>
-    <b>Esc</b> 취소 · <b>휠</b> 확대·축소<br>
-    <b>가운데 버튼·Space+드래그</b> 화면 이동<br>
-    <b>Shift</b>(점 지정 중) 수평·수직 고정<br>
-    <span style="display:block;margin-top:6px;color:var(--ink);font-weight:500">아래 입력줄</span>
-    <b>3,4</b> 원점 기준 좌표<br>
-    <b>@2,0</b> 마지막 점에서 x로 2, y로 0 (선 도구 제외)<br>
-    <b>@5&lt;30</b> 마지막 점에서 30° 방향으로 거리 5 (선 도구 제외)<br>
-    <b>A</b> 점 이름으로 그 점 위치<br>
-    <b>숫자</b> 마지막 점에서 마우스 쪽으로 그 거리 (값을 묻는 단계에서는 그 값)<br>
-    <b>sqrt(2)</b>, <b>pi</b> 계산식도 넣을 수 있음<br>
-    직선 도구에서 첫 점 전에 <b>2,3</b> y=2x+3 직선
-  </div>
+  <div class="help" id="help"></div>
 </aside>
 <div id="tw" role="separator" aria-orientation="vertical" aria-label="메뉴 폭 조절" title="끌어서 메뉴 폭 조절 (두 번 클릭: 기본 폭)"></div>
 
@@ -747,7 +736,7 @@ function render(clean){
     if(T.id==='select'&&sel.size===2){const[A,B]=[...sel].map(byId);if(A&&B&&A.hidden===swapMode&&B.hidden===swapMode)drawOverlay(overlayOf(A,B));}
     if(T.id==='select'&&sel.size)drawOverlay([...sel].map(byId).filter(o=>o&&isCirc(o)&&o.hidden===swapMode).map(o=>({k:'ctr',p:o.c,l:'중심'})));
     const pk=[...T.pts,...T.els.filter(e=>e.p).map(e=>e.p)];
-    if(T.side&&T.id==='parRep')pk.push(T.side);
+    if(T.side&&T.id==='parallel')pk.push(T.side);
     ctx.strokeStyle=C.acc2;ctx.lineWidth=2;ctx.setLineDash([]);
     for(const p of pk){const s=S(p);ctx.beginPath();ctx.arc(s.x,s.y,6,0,TAU);ctx.stroke();}
   }
@@ -836,6 +825,7 @@ function offer(t,cands){
   if(cands.length===1){addObj(cands[0]);return;}
   t.cands=cands;return'wait';
 }
+const isParPair=(A,B)=>Math.abs(V.cross(linOf(A).d,linOf(B).d))<1e-9;
 function angPut(t,i){
   if(t.objs.length&&t.objs[0].id===i.o.id){toast('다른 선을 고르세요');return false;}
   if(t.objs.length&&!interLL(t.objs[0],i.o,true).length){toast('두 선이 평행해서 각이 없어요');return false;}
@@ -921,48 +911,47 @@ const TOOLS={
   ray:{label:'반직선',tip:'시작점 → 지나는 점 (순서 있음)',
     want:t=>({pt:true,p:t.pts.length?'지나는 점 (2번째)':'시작점 (1번째)'}),put:ptObjPut,ready:t=>t.pts.length===2,
     done:t=>{if(V.eq(t.pts[0],t.pts[1]))return false;addObj({type:'ray',p:V.P(t.pts[0]),d:V.norm(V.sub(t.pts[1],t.pts[0]))});}},
-  lineAng:{label:'점 + 각도 직선',tip:'지나는 점과 x축 기준 각도',
-    want:t=>t.pts.length?{popup:'예: 30',p:'각도를 입력하세요 (도, x축에서 반시계 +)'}:{pt:true,p:'지나는 점을 지정하세요'},
-    put:(t,i)=>{if(i.k==='num'){if(!isFinite(i.v))return false;t.nums.push(i.v);}else t.pts.push(V.P(i.p));},ready:t=>t.nums.length===1,
-    done:t=>{const a=t.nums[0]/DEG;addObj({type:'line',p:V.P(t.pts[0]),d:{x:Math.cos(a),y:Math.sin(a)}},true);}},
+  lineAng:{label:'각도 직선',tip:'지나는 점 → 각도 입력: x축 기준으로 기울어진 직선\n지나는 점 + 기준선 → 각도 입력: 그 선 기준 ('+FREE+')\n입력창이 뜬 뒤에도 선을 클릭하면 기준이 그 선으로 바뀜\n"15" = 1개, "15,4" = 15° 간격으로 4개 (반시계 +, 시계 방향은 음수)\n만든 직후 우클릭: 반대 방향으로 바꾸기',
+    want:t=>{const base=t.objs.length?`${dispName(t.objs[0])} 기준`:'x축 기준';
+      if(!t.pts.length)return{pt:true,types:LIN,p:t.objs.length?`지나는 점을 지정하세요 (기준: ${base})`:'지나는 점을 지정하세요 — 기준선도 고를 수 있어요 (고르지 않으면 x축 기준, '+FREE+')'};
+      return{popup:'15 (1개) 또는 15,4 (15° 간격 4개)',types:LIN,p:`각도를 입력하세요 — 지금 ${base}, 반시계 + · 선을 클릭하면 그 선 기준으로 바뀌어요`};},
+    put:(t,i)=>{if(i.k==='obj'){t.objs=[i.o];t.ats=[V.P(i.at||closestOn(i.o,cursorW))];return;}if(i.k==='pt'){t.pts.push(V.P(i.p));return;}
+      const ps=String(i.raw).split(',').map(evalNum),a=ps[0],n=ps.length>1?ps[1]:1;
+      if(!isFinite(a)||!(n>=1)||n!==Math.round(n)||ps.length>2||n>180){toast('예: 15 (각도 1개) 또는 15,4 (15° 간격으로 4개)');return false;}t.raw={a,n};},
+    ready:t=>!!t.raw,
+    done:t=>{const L=t.objs[0],d=L?linOf(L).d:{x:1,y:0},b=Math.atan2(d.y,d.x),ids=[],alt=[];
+      for(let k=1;k<=t.raw.n;k++){const da=k*t.raw.a/DEG;if(L&&Math.abs(Math.sin(da))<1e-12)continue;
+        ids.push(addObj({type:'line',p:V.P(t.pts[0]),d:{x:Math.cos(b+da),y:Math.sin(b+da)}},true).id);alt.push({type:'line',p:V.P(t.pts[0]),d:{x:Math.cos(b-da),y:Math.sin(b-da)}});}
+      if(!ids.length){toast('기준선과 같은 방향이라 그릴 선이 없어요');return false;}setFlip(ids,alt,'반대 방향');
+      toast(`${L?dispName(L):'x축'} 기준 ${fmtN(t.raw.a,2)}°${ids.length>1?' 간격으로 '+ids.length+'개':''} 생성 · 우클릭: 반대 방향`);}},
   hline:{label:'수평선',tip:'점 하나를 클릭하면 그 점을 지나는 수평 직선',
     want:t=>({pt:true,p:'지나는 점을 클릭하세요 — 연달아 그릴 수 있어요'}),put:ptObjPut,ready:t=>t.pts.length===1,
     done:t=>{addObj({type:'line',p:V.P(t.pts[0]),d:{x:1,y:0}});}},
   vline:{label:'수직선',tip:'점 하나를 클릭하면 그 점을 지나는 수직 직선',
     want:t=>({pt:true,p:'지나는 점을 클릭하세요 — 연달아 그릴 수 있어요'}),put:ptObjPut,ready:t=>t.pts.length===1,
     done:t=>{addObj({type:'line',p:V.P(t.pts[0]),d:{x:0,y:1}});}},
-  lineRef:{label:'기준선 + 각도',tip:'기준선 + 지나는 점 ('+FREE+') → "각도,개수" 입력. 각도만 넣으면 1개, 반시계 +',
-    want:t=>ptObjReady(t)?{popup:'15 또는 15,4',p:'각도 또는 각도,개수를 입력하세요 (기준선에서 반시계 +)'}:ptLinWant(t),
-    put:(t,i)=>{if(i.k!=='num')return ptObjPut(t,i);const ps=String(i.raw).split(',').map(evalNum),a=ps[0],n=ps.length>1?ps[1]:1;
-      if(!isFinite(a)||!(n>=1)||n!==Math.round(n)||ps.length>2||n>180){toast('예: 15 (각도) 또는 15,4 (각도, 개수)');return false;}t.raw={a,n};},
-    ready:t=>!!t.raw,
-    done:t=>{const d=linOf(t.objs[0]).d,b=Math.atan2(d.y,d.x),ids=[],alt=[];
-      for(let k=1;k<=t.raw.n;k++){const da=k*t.raw.a/DEG;if(Math.abs(Math.sin(da))<1e-12)continue;
-        ids.push(addObj({type:'line',p:V.P(t.pts[0]),d:{x:Math.cos(b+da),y:Math.sin(b+da)}}).id);alt.push({type:'line',p:V.P(t.pts[0]),d:{x:Math.cos(b-da),y:Math.sin(b-da)}});}
-      if(!ids.length){toast('기준선과 같은 방향이라 그릴 선이 없어요');return false;}setFlip(ids,alt,'반대 방향');toast(`기준선에서 ${fmtN(t.raw.a,2)}° 간격으로 ${ids.length}개 생성 · 우클릭: 반대 방향`);}},
-  parallel:{label:'평행선',tip:'기준 선 + 지나는 점 ('+FREE+')',
-    want:t=>ptLinWant(t),put:ptObjPut,ready:ptObjReady,
-    done:t=>{addObj({type:'line',p:V.P(t.pts[0]),d:V.P(linOf(t.objs[0]).d)},true);}},
-  parRep:{label:'평행선 (거리·개수)',tip:'기준 선 → 만들 쪽의 빈 곳 우클릭 → 거리, 개수',
-    want:t=>!t.objs.length?{types:LIN,p:'기준 선을 선택하세요'}:!t.side?{vpt:true,p:'만들 쪽을 우클릭하세요'}:{popup:'5 또는 5,3',p:'거리 또는 거리,개수를 입력하세요 — 거리만 넣으면 1개'},
-    put:(t,i)=>{if(i.k==='obj'){t.objs.push(i.o);return;}if(i.k==='vpt'){t.side=V.P(i.p);return;}
+  parallel:{label:'평행선',tip:'기준 선을 고른 뒤 셋 중 하나:\n· 점 클릭 → 그 점을 지나는 평행선 (점을 먼저 골라도 됨)\n· 원·원호 클릭 → 기준 선에 평행한 접선 2개와 접점 (원을 먼저 골라도 됨)\n· 빈 곳 우클릭 → 그쪽에 "거리,개수"로 여러 개 (5 = 1개, 5,3 = 간격 5로 3개). 기준 선과 같은 종류·길이',
+    want:t=>{
+      if(t.side)return{popup:'5 (1개) 또는 5,3 (간격 5로 3개)',p:'우클릭한 쪽에 만들 거리 또는 거리,개수를 입력하세요 — 거리만 넣으면 1개'};
+      if(!t.objs.length)return{pt:!t.pts.length&&!t.circ,types:t.pts.length||t.circ?LIN:CURVES,p:t.pts.length?'기준 선을 고르세요 (그 점을 지나는 평행선)':t.circ?'기준 선을 고르세요 (그 선에 평행한 접선)':'기준 선을 고르세요 — 지나는 점이나 접할 원을 먼저 골라도 돼요'};
+      return{pt:true,types:CIRC,vpt:true,p:'점 클릭: 그 점을 지나는 평행선 · 원 클릭: 평행한 접선 · 빈 곳 우클릭: 그쪽에 거리와 개수로 여러 개'};},
+    put:(t,i)=>{
+      if(i.k==='vpt'){if(!t.objs.length)return toastF('기준 선을 먼저 고르세요');t.side=V.P(i.p);return;}
+      if(i.k==='pt'){t.pts.push(V.P(i.p));return;}
+      if(i.k==='obj'){if(isLin(i.o)){if(t.objs.length)return toastF('기준 선은 하나예요');t.objs.push(i.o);return;}t.circ=i.o;return;}
       const ps=String(i.raw).split(',').map(evalNum),d=ps[0],n=ps.length>1?ps[1]:1;
-      if(!(d>0)||!(n>=1)||n!==Math.round(n)||ps.length>2||n>200){toast('예: 5 (거리) 또는 5,3 (거리, 개수)');return false;}t.raw={d,n};},
-    ready:t=>!!t.raw,
-    done:t=>{const o=t.objs[0],a=linOf(o),nrm=V.perp(a.d),s=Math.sign(V.dot(V.sub(t.side,a.p),nrm))||1;
-      for(let k=1;k<=t.raw.n;k++){const c=addObj(xGeom(o,{k:'t',v:V.mul(nrm,s*k*t.raw.d)}),o.type==='line');if(o.type!=='line')c.style={...o.style};}
-      toast(`평행선 ${t.raw.n}개 생성 (간격 ${fmtN(t.raw.d)})`);}},
-  parDiv:{label:'평행선 n등분',tip:'평행한 두 선 ('+FREE+') → 나눌 개수 n. 사이에 같은 간격으로 n-1개',
-    want:t=>t.objs.length<2?{types:LIN,p:t.objs.length?'평행한 두 번째 선을 선택하세요':'평행한 두 선을 선택하세요 ('+FREE+')'}:{popup:'예: 3',p:'몇 개로 나눌지 입력하세요'},
-    put:(t,i)=>{if(i.k==='obj'){if(t.objs.length){const A=t.objs[0];if(A.id===i.o.id){toast('다른 선을 고르세요');return false;}if(Math.abs(V.cross(linOf(A).d,linOf(i.o).d))>1e-9){toast('두 선이 평행하지 않아요');return false;}if(Math.abs(V.cross(V.sub(linOf(i.o).p,linOf(A).p),linOf(A).d))<1e-9){toast('두 선이 한 직선 위에 있어요');return false;}}t.objs.push(i.o);return;}
-      const n=evalNum(String(i.raw));if(!(n>=2&&n<=100&&n===Math.round(n))){toast('2~100 사이의 정수를 입력하세요');return false;}t.nums=[n];},
-    ready:t=>t.nums.length===1,
-    done:t=>{const[A,B]=t.objs,n=t.nums[0];
-      if(A.type==='segment'&&B.type==='segment'){const dA=V.sub(A.b,A.a),flip=V.dot(dA,V.sub(B.b,B.a))<0,b0=flip?B.b:B.a,b1=flip?B.a:B.b;
-        for(let k=1;k<n;k++){const c=addObj({type:'segment',a:V.lerp(A.a,b0,k/n),b:V.lerp(A.b,b1,k/n)});c.style={...A.style};}}
-      else{const a=linOf(A),f=V.add(a.p,V.mul(a.d,V.dot(V.sub(linOf(B).p,a.p),a.d))),off=V.sub(linOf(B).p,f);
-        for(let k=1;k<n;k++)addObj({type:'line',p:V.add(a.p,V.mul(off,k/n)),d:V.P(a.d)},true);}
-      toast(`두 선 사이를 ${n}등분, 선 ${n-1}개 생성`);}},
+      if(!(d>0)||!(n>=1)||n!==Math.round(n)||ps.length>2||n>200){toast('예: 5 (거리 5에 1개) 또는 5,3 (간격 5로 3개)');return false;}t.raw={d,n};},
+    ready:t=>t.objs.length>0&&(t.pts.length>0||!!t.circ||!!t.raw),
+    done:t=>{const o=t.objs[0],a=linOf(o),nrm=V.perp(a.d);
+      if(t.raw){const s=Math.sign(V.dot(V.sub(t.side,a.p),nrm))||1;
+        for(let k=1;k<=t.raw.n;k++){const c=addObj(xGeom(o,{k:'t',v:V.mul(nrm,s*k*t.raw.d)}),o.type==='line');if(o.type!=='line')c.style={...o.style};}
+        toast(`평행선 ${t.raw.n}개 생성 (간격 ${fmtN(t.raw.d)})`);return;}
+      if(t.circ){const C=t.circ;let made=0,skip=0;
+        for(const sg of[1,-1]){const T0=V.add(C.c,V.mul(nrm,sg*C.r));if(C.type==='arc'&&!angInArc(C,Math.atan2(T0.y-C.c.y,T0.x-C.c.x))){skip++;continue;}
+          addObj({type:'line',p:T0,d:V.P(a.d)},true);addPoint(T0);made++;}
+        if(!made){toast('두 접점이 모두 원호 범위 밖이에요');return false;}
+        toast(`평행한 접선 ${made}개, 접점 ${made}개 생성`+(skip?` (접점 ${skip}개는 원호 범위 밖이라 뺐어요)`:''));return;}
+      addObj({type:'line',p:V.P(t.pts[0]),d:V.P(a.d)},true);}},
   perp:{label:'수선',tip:'기준 선 + 지나는 점 ('+FREE+')',
     want:t=>ptLinWant(t),put:ptObjPut,ready:ptObjReady,
     done:t=>{addObj({type:'line',p:V.P(t.pts[0]),d:V.perp(linOf(t.objs[0]).d)},true);}},
@@ -970,13 +959,24 @@ const TOOLS={
     want:t=>t.pts.length?{pt:true,p:'두 번째 점을 지정하세요'}:{pt:true,types:['segment'],p:'두 점 또는 선분을 선택하세요'},
     put:ptObjPut,ready:t=>t.objs.length>0||t.pts.length===2,
     done:t=>{const[a,b]=t.objs.length?[t.objs[0].a,t.objs[0].b]:t.pts;if(V.eq(a,b))return false;addObj({type:'line',p:V.lerp(a,b,.5),d:V.norm(V.perp(V.sub(b,a)))},true);}},
-  angbis:{label:'각 이등분선',tip:'두 선 (순서 있음): 첫 번째 선에서 반시계로 잰 각을 이등분. 클릭한 쪽이 각의 변',
+  angbis:{label:'각 이등분선',tip:'두 선 (순서 있음): 첫 번째 선에서 반시계로 잰 각을 이등분. 클릭한 쪽이 각의 변\n만든 직후 우클릭: 반대쪽 각',
     want:t=>({types:LIN,p:t.objs.length?'두 번째 선을 선택하세요 (2번째, 첫 선에서 반시계 방향)':'첫 번째 선을 선택하세요 (1번째) — 클릭한 쪽이 각의 변'}),
     put:angPut,ready:t=>t.objs.length===2,done:t=>angRays(t,2)},
-  angdiv:{label:'각 n등분선',tip:'두 선 (순서 있음) → 나눌 개수 n 입력',
-    want:t=>t.objs.length<2?TOOLS.angbis.want(t):{popup:'예: 3',p:'몇 개로 나눌지 입력하세요'},
-    put:(t,i)=>{if(i.k==='obj')return angPut(t,i);const n=evalNum(String(i.raw));if(!(n>=2&&n<=90&&n===Math.round(n))){toast('2~90 사이의 정수를 입력하세요');return false;}t.nums=[n];},
-    ready:t=>t.nums.length===1,done:t=>angRays(t,t.nums[0])},
+  divBetween:{label:'두 선 사이 n등분',tip:'두 선을 고르고 나눌 개수 n 입력 → 선 n-1개\n· 두 선이 평행하면: 사이를 같은 간격으로 나누는 평행선 (순서 상관없음)\n· 두 선이 만나면: 사이각을 n등분 (첫 번째 선에서 반시계로 잰 각, 클릭한 쪽이 각의 변)\n각일 때는 개수 입력 중이나 만든 직후 우클릭: 반대쪽 각',
+    want:t=>{if(t.objs.length<2)return{types:LIN,p:t.objs.length?'두 번째 선을 고르세요 (2번째) — 만나는 선이면 첫 선에서 반시계로 잰 각, 클릭한 쪽이 각의 변':'두 선을 고르세요 (1번째) — 평행하면 사이 간격을, 만나면 사이각을 나눠요'};
+      const par=isParPair(t.objs[0],t.objs[1]);let a='';if(!par){let g=angGeom(t.objs[0],t.ats[0],t.objs[1],t.ats[1]);if(g&&t.altSide)g=altAng(g);if(g)a=` ${fmtA(g.th)}`;}
+      return{popup:'예: 3 (선 2개)',p:par?'평행선 사이 n등분 — 몇 등분할지 입력하세요 (n등분하면 선 n-1개)':`각${a} n등분 — 몇 등분할지 입력하세요 (선 n-1개) · 우클릭: 반대쪽 각`};},
+    put:(t,i)=>{if(i.k==='obj'){const A=t.objs[0];if(A){if(A.id===i.o.id)return toastF('다른 선을 고르세요');
+        if(isParPair(A,i.o)&&Math.abs(V.cross(V.sub(linOf(i.o).p,linOf(A).p),linOf(A).d))<1e-9)return toastF('두 선이 한 직선 위에 있어요');}
+        t.objs.push(i.o);t.ats.push(V.P(i.at));return;}
+      const n=evalNum(String(i.raw)),par=isParPair(t.objs[0],t.objs[1]),mx=par?100:90;if(!(n>=2&&n<=mx&&n===Math.round(n))){toast(`2~${mx} 사이의 정수를 입력하세요`);return false;}t.nums=[n];},
+    ready:t=>t.nums.length===1,
+    done:t=>{const[A,B]=t.objs,n=t.nums[0];if(!isParPair(A,B))return angRays(t,n);
+      if(A.type==='segment'&&B.type==='segment'){const dA=V.sub(A.b,A.a),fl=V.dot(dA,V.sub(B.b,B.a))<0,b0=fl?B.b:B.a,b1=fl?B.a:B.b;
+        for(let k=1;k<n;k++){const c=addObj({type:'segment',a:V.lerp(A.a,b0,k/n),b:V.lerp(A.b,b1,k/n)});c.style={...A.style};}}
+      else{const a=linOf(A),f=V.add(a.p,V.mul(a.d,V.dot(V.sub(linOf(B).p,a.p),a.d))),off=V.sub(linOf(B).p,f);
+        for(let k=1;k<n;k++)addObj({type:'line',p:V.add(a.p,V.mul(off,k/n)),d:V.P(a.d)},true);}
+      toast(`평행한 두 선 사이를 ${n}등분, 선 ${n-1}개 생성`);}},
   tangent:{label:'접선',tip:'원 + 지나는 점, 또는 두 원(공통접선) ('+FREE+')',
     want:t=>{if(!t.objs.length)return{pt:!t.pts.length,types:CIRC,p:t.pts.length?'원 또는 원호를 선택하세요':'원과 지나는 점, 또는 두 원을 선택하세요 ('+FREE+')'};
       return{pt:true,types:CIRC,p:'접선이 지날 점 또는 두 번째 원을 선택하세요'};},
@@ -988,7 +988,7 @@ const TOOLS={
       const r=tangents(t.objs[0],t.pts[0]);if(!r.lines.length){toast('점이 원 안쪽이라 접선이 없어요');return false;}
       r.lines.forEach(g=>addObj(g,true));r.pts.forEach(p=>addPoint(p));toast(`접선 ${r.lines.length}개${r.pts.length?', 접점 '+r.pts.length+'개':''} 생성`);}},
   /* ----- 원·원호 ----- */
-  circC:{label:'중심 원',tip:'중심 먼저 → 지나는 점 / 반지름 / 접할 선·원',
+  circC:{label:'중심 원',tip:'중심 먼저 → 지나는 점 클릭 / 반지름(아래 입력줄에 숫자) / 접할 선·원 클릭',
     want:t=>t.pts.length?{pt:true,num:true,types:CURVES,p:'지나는 점, 반지름(입력줄), 또는 접할 선·원을 선택하세요 (2번째)'}:{pt:true,p:'중심을 지정하세요 (1번째)'},
     put:(t,i)=>{if(i.k==='num'){if(!(i.v>0))return false;t.nums.push(i.v);}else ptObjPut(t,i);},
     ready:t=>t.pts.length===2||t.nums.length>0||t.objs.length>0,
@@ -1018,7 +1018,7 @@ const TOOLS={
   /* ----- 편집 ----- */
   trimM:{label:'서로 다듬기',tip:'선·원 두 개: 서로의 교점까지 다듬음 (남는 건 자르고 모자라면 연장선까지 늘림). 선·원 + 점: 그 점에서 자름. 선·원을 고르고 빈 곳 우클릭: 가상점(수선의 발)에서 자르고, 발이 요소 밖이면 그 자리까지 늘림. 찍은 쪽이 남고, 점에서 자른 뒤 우클릭하면 남는 쪽이 바뀜',
     want:t=>{const o=t.objs[0];
-      if(!o)return{pt:true,ptOnly:true,types:CURVES,p:t.pts.length?`자를 선·원을 남길 쪽에서 클릭하세요 (점 ${t.pts.length}개 고름)`:'다듬을 두 요소, 또는 요소와 자를 점을 고르세요 ('+FREE+')'+(live?' · 우클릭: 방금 자른 것의 남는 쪽 바꾸기':'')};
+      if(!o)return{pt:true,ptOnly:true,types:CURVES,p:t.pts.length?`자를 선·원을 남길 쪽에서 클릭하세요 (점 ${t.pts.length}개 고름)`:'다듬을 두 요소, 또는 요소와 자를 점을 고르세요 ('+FREE+')'+(live?' · 우클릭: 방금 자른 것의 남는 쪽 바꾸기':' — 점·가상점에서 자른 뒤에는 우클릭으로 남는 쪽을 바꿀 수 있어요')};
       if(t.pts.length)return{pt:true,ptOnly:true,vpt:true,p:`원은 자를 점이 2개 필요해요 — 점을 하나 더 고르거나 빈 곳을 우클릭하세요 (${t.pts.length}/2)`};
       return{pt:true,ptOnly:true,vpt:true,types:CURVES,p:'두 번째 요소(남길 쪽), 자를 점, 또는 빈 곳 우클릭(가상점)을 고르세요'};},
     put:(t,i)=>{
@@ -1056,7 +1056,7 @@ const TOOLS={
     put:(t,i)=>{if(i.k==='vpt'){const os=t.grps[0].map(byId).filter(o=>o&&o.type!=='point');if(!os.length)return toastF('끊을 선·원을 먼저 고르세요');if(!os.some(o=>footOn(o,i.p)))return toastF('그 위치에서는 요소 위로 수선을 내릴 수 없어요');t.vpts.push(V.P(i.p));return;}return grpPut(t,i);},
     ready:t=>t.grps.length===2||(t.vpts.length>0&&t.vpts.length>=(t.grps[0].map(byId).some(o=>o&&o.type==='circle')?2:1)),done:doBreak},
   move:{label:'이동',tip:'대상 → 기준점 → 목표점, 또는 대상 → "x,y,개수" 입력 (개수를 넣으면 원본은 두고 누적한 자리마다 복사)',
-    want:t=>!t.grps.length?{grp:ALL,p:'이동할 요소를 선택하세요'+GRPHELP}:t.pts.length?{pt:true,p:'목표점 (3번째)'}:{pt:true,popup:'x,y 또는 x,y,개수',p:'기준점을 찍거나, 이동량 x,y(,개수)를 입력하세요'},
+    want:t=>!t.grps.length?{grp:ALL,p:'이동할 요소를 선택하세요 (1번째)'+GRPHELP}:t.pts.length?{pt:true,p:'목표점을 지정하세요 (3번째)'}:{pt:true,popup:'x,y 또는 x,y,개수',p:'기준점을 찍거나 (2번째), 이동량 x,y(,개수)를 입력하세요'},
     put:(t,i)=>{if(i.k==='num'){const ps=String(i.raw).split(',').map(evalNum);if((ps.length!==2&&ps.length!==3)||!ps.every(isFinite)||(ps.length===3&&!(ps[2]>=1&&ps[2]<=500&&ps[2]===Math.round(ps[2]))))return toastF('예: 10,0 (한 번) 또는 10,0,3 (3개)');t.raw={v:{x:ps[0],y:ps[1]},n:ps[2]};return;}return grpPut(t,i);},
     ready:t=>t.pts.length===2||!!t.raw,
     done:t=>t.raw?(t.raw.n?doCopies(t.grps[0],k=>({k:'t',v:V.mul(t.raw.v,k)}),t.raw.n):doXform(t.grps[0],{k:'t',v:t.raw.v})):doXform(t.grps[0],{k:'t',v:V.sub(t.pts[1],t.pts[0])})},
@@ -1110,8 +1110,8 @@ const TOOLS={
     want:t=>!t.pts.length?{pt:true,p:'글자를 넣을 자리를 클릭하세요'}:{popup:'예: θ, ∠A, 5cm',p:'넣을 글자를 입력하세요 (아래 버튼 또는 \\theta처럼 입력)'},
     put:(t,i)=>{if(i.k==='pt'){t.pts.push(V.P(i.p));return;}if(i.k!=='num')return false;const x=String(i.raw||'').trim();if(!x)return toastF('글자를 입력하세요');t.raw=x.slice(0,40);},
     ready:t=>!!t.raw,done:t=>{addAnn({kind:'txt',refs:[],pos:t.pts[0],text:t.raw});annLast=null;}},
-  del:{label:'삭제',tip:'고른 요소를 지움',
-    want:t=>({grp:ALL,p:'지울 요소를 선택하세요'+GRPHELP}),put:grpPut,ready:t=>t.grps.length===1,
+  del:{label:'삭제',tip:'고른 요소를 지움. 표시(각·빗금·화살표·글자)도 클릭하면 지워짐',
+    want:t=>({grp:ALL,p:'지울 요소를 선택하세요 — 표시(각·빗금·화살표·글자)도 클릭하면 지워져요'+GRPHELP}),put:grpPut,ready:t=>t.grps.length===1,
     done:t=>{const ids=t.grps[0];doc.objs=doc.objs.filter(o=>!ids.includes(o.id));toast(`${ids.length}개 삭제`);}},
 };
 function doIntersect(t){
@@ -1157,7 +1157,7 @@ function doXform(ids,X){
 }
 
 /* ===== 선 도구의 @거리,개수: 마지막 선에 평행선 ===== */
-const LINE_TOOLS=new Set(['segment','line','ray','hline','vline','lineAng','lineRef','parallel','parRep','parDiv','perp','bisector','angbis','angdiv','tangent']);
+const LINE_TOOLS=new Set(['segment','line','ray','hline','vline','lineAng','parallel','perp','bisector','angbis','divBetween','tangent']);
 const isLineTool=id=>LINE_TOOLS.has(id);
 
 /* ================= 표시(애노테이션): 각·같은 길이·평행·글자. 대상을 기억해 따라감 ================= */
@@ -1279,11 +1279,11 @@ function updatePrompt(){
   const tool=TOOLS[T.id];
   let h=`<em>${esc(tool.label)}</em> `;
   const w=want();
-  if(T.id==='select')h+=swapMode?'감춘 객체를 고른 뒤 「보이기」를 누르세요':'객체를 클릭(Shift: 추가)하거나 드래그로 선택 — 1~3개를 고르면 분석이 표시됩니다';
+  if(T.id==='select')h+=swapMode?'감춘 객체를 고른 뒤 「보이기」를 누르세요':`객체나 표시를 클릭 — Shift·${IS_MAC?'⌘':'Ctrl'}+클릭: 추가, 드래그: 박스, 같은 자리 다시 클릭: 겹친 것 차례로, Delete: 지우기`;
   else{if(w.p)h+='— '+esc(w.p);if(w.grp&&T.cur.length)h+=` <em>(${T.cur.length}개 고름 · Shift를 떼거나 Enter로 확정)</em>`;
     if(flip&&!hasProgress())h+=` <em>· 우클릭: ${esc(flip.msg)}</em>`;
     else if(annLast&&!hasProgress()&&/^ann/.test(T.id))h+=' <em>· 우클릭: 개수 바꾸기</em>';
-    else if(T.id==='angdiv'&&T.objs.length===2)h+=' <em>· 우클릭: 반대쪽 각</em>';
+
     else if(T.id==='line'&&!hasProgress())h+=' <em>· a,b 입력: y=ax+b 직선</em>';}
   const aw=annWarn();if(aw.length)h+=` <em style="color:var(--acc2)">· ⚠ ${esc(aw.join(' · '))}</em>`;
   $('#prompt').innerHTML=h;
@@ -1292,7 +1292,7 @@ function updatePrompt(){
     if(!ask.classList.contains('on')){$('#askP').textContent=w.p;$('#askIn').value='';$('#askIn').placeholder=w.popup;ask.classList.add('on');ask.classList.toggle('sym',T.id==='annTxt');setTimeout(()=>$('#askIn').focus(),0);}else $('#askP').textContent=w.p;
   }else if(ask.classList.contains('on')){ask.classList.remove('on');}
 }
-const MATHSYM='α β γ δ θ φ π ω ° ∠ △ ⊥ ∥ ≅ ∽ √ ² ₁ ₂'.split(' ');
+const MATHSYM='α β γ δ θ φ π ω ° ∠ △ ⊥ ∥ ≅ ∽ √ ₁ ₂ ₃ ₄ ₅'.split(' ');
 const TEXMAP={alpha:'α',beta:'β',gamma:'γ',delta:'δ',theta:'θ',phi:'φ',pi:'π',omega:'ω',deg:'°',angle:'∠',triangle:'△',perp:'⊥',parallel:'∥',cong:'≅',sim:'∽',sqrt:'√'};
 const texSub=v=>v.replace(/\\([a-zA-Z]+)/g,(m,w)=>TEXMAP[w]||m);
 $('#askSym').innerHTML=MATHSYM.map(c=>`<button type="button" data-sym="${c}" tabindex="-1">${c}</button>`).join('');
@@ -1355,7 +1355,7 @@ function objsInBox(b,types){
 function resolve(sp,e){
   const w=want();
   if(w.side||w.cand)return{k:'side',p:Wd(sp)};
-  if(w.popup&&!w.pt)return null;
+  if(w.popup&&!w.pt&&!w.types)return null;
   const types=w.grp?allowedTypes(w.grp,true):w.types?w.types:null;
   const o=types?pickAt(sp,types):null;
   if(w.grp)return o?{k:'obj',o}:null;
@@ -1413,7 +1413,7 @@ function drawPreview(){
     case'segment':if(P.length===1)g({type:'segment',a:P[0],b:cp});break;
     case'line':if(P.length===1&&!V.eq(P[0],cp))g({type:'line',p:P[0],d:V.norm(V.sub(cp,P[0]))});break;
     case'ray':if(P.length===1&&!V.eq(P[0],cp))g({type:'ray',p:P[0],d:V.norm(V.sub(cp,P[0]))});break;
-    case'lineAng':if(P.length===1&&!V.eq(P[0],cursorW))g({type:'line',p:P[0],d:V.norm(V.sub(cursorW,P[0]))});break;
+    case'lineAng':{const L=T.objs[0]||(ho&&isLin(ho)?ho:null),p=P[0]||(T.objs[0]?cp:null);if(p){const d=L?linOf(L).d:{x:1,y:0};if(L)g({type:'line',p,d});else g({type:'line',p,d:{x:1,y:0}});const b=Math.atan2(d.y,d.x)+Math.PI/12;g({type:'line',p,d:{x:Math.cos(b),y:Math.sin(b)}});}break;}
     case'circC':if(P.length===1){
       if(ho&&isLin(ho)){const a=linOf(ho);g({type:'circle',c:P[0],r:Math.abs(V.cross(V.sub(P[0],a.p),a.d))});}
       else if(ho&&isCirc(ho)){const D=V.dist(P[0],ho.c);[Math.abs(D-ho.r),D+ho.r].forEach(r=>{if(r>1e-9)g({type:'circle',c:P[0],r});});}
@@ -1425,12 +1425,16 @@ function drawPreview(){
       else if(ho&&ho.type==='segment')g({type:'point',...V.lerp(ho.a,ho.b,.5)});else if(ho&&ho.type==='arc')g({type:'point',...arcPt(ho,ho.a0+ho.sw/2)});break;
     case'bisector':if(P.length===1&&!V.eq(P[0],cp)){g({type:'segment',a:P[0],b:cp});g({type:'line',p:V.lerp(P[0],cp,.5),d:V.norm(V.perp(V.sub(cp,P[0])))});}
       else if(!P.length&&ho&&ho.type==='segment')g({type:'line',p:V.lerp(ho.a,ho.b,.5),d:V.norm(V.perp(V.sub(ho.b,ho.a)))});break;
-    case'parallel':case'perp':{const L=T.objs[0]||(ho&&isLin(ho)?ho:null),p=P[0]||(T.objs[0]?cp:null);if(L&&p){const d=linOf(L).d;g({type:'line',p,d:T.id==='perp'?V.perp(d):d});}break;}
-    case'parRep':if(T.objs[0]&&!T.side){const o=T.objs[0],nrm=V.perp(linOf(o).d),off=V.dot(V.sub(cursorW,linOf(o).p),nrm);g(xGeom(o,{k:'t',v:V.mul(nrm,off)}));}break;
+    case'perp':{const L=T.objs[0]||(ho&&isLin(ho)?ho:null),p=P[0]||(T.objs[0]?cp:null);if(L&&p){const d=linOf(L).d;g({type:'line',p,d:V.perp(d)});}break;}
+    case'parallel':{if(T.side)break;const L=T.objs[0]||(ho&&isLin(ho)?ho:null);if(!L)break;const a=linOf(L),nrm=V.perp(a.d),C=T.circ||(T.objs[0]&&ho&&isCirc(ho)?ho:null);
+      if(C){for(const sg of[1,-1])g({type:'line',p:V.add(C.c,V.mul(nrm,sg*C.r)),d:a.d});break;}
+      const p=P[0]||(T.objs[0]?cp:null);if(p)g({type:'line',p,d:a.d});break;}
     case'proj':{const p=P[0]||(T.objs[0]?cp:null),o=T.objs[0]||ho;if(p&&o&&o.type!=='point'){let f;if(isLin(o)){const a=linOf(o);f=V.add(a.p,V.mul(a.d,V.dot(V.sub(p,a.p),a.d)));}else if(!V.eq(p,o.c))f=V.add(o.c,V.mul(V.norm(V.sub(p,o.c)),o.r));if(f){g({type:'segment',a:p,b:f});g({type:'point',...f});}}break;}
     case'tangent':if(T.objs.length===1&&!P.length){if(ho&&isCirc(ho)&&ho.id!==T.objs[0].id)commonTangents(T.objs[0],ho).forEach(l=>g(l.g));else tangents(T.objs[0],cp).lines.forEach(g);}
       else if(P.length&&ho&&isCirc(ho))tangents(ho,P[0]).lines.forEach(g);break;
-    case'angbis':case'angdiv':{
+    case'divBetween':if(T.objs.length===1&&ho&&isLin(ho)&&ho.id!==T.objs[0].id&&isParPair(T.objs[0],ho)){const a=linOf(T.objs[0]),f=V.add(a.p,V.mul(a.d,V.dot(V.sub(linOf(ho).p,a.p),a.d))),off=V.sub(linOf(ho).p,f);g({type:'line',p:V.add(a.p,V.mul(off,.5)),d:a.d});break;}
+      if(T.objs.length===2&&isParPair(T.objs[0],T.objs[1]))break;
+    case'angbis':{
       let ag=null;
       if(T.objs.length===1&&ho&&isLin(ho)&&ho.id!==T.objs[0].id)ag=angGeom(T.objs[0],T.ats[0],ho,closestOn(ho,cursorW));
       if(T.objs.length===2){ag=angGeom(T.objs[0],T.ats[0],T.objs[1],T.ats[1]);if(ag&&T.altSide)ag=altAng(ag);}
@@ -1454,8 +1458,6 @@ function drawPreview(){
     case'trim1':if(T.grps.length===1&&ho){for(const id of T.grps[0]){if(id===ho.id)continue;const o=byId(id);if(!o)continue;const gg=trimTo(o,T.atMap[id]||closestOn(o,cursorW),ho);if(gg)drawGeom(gg,keep);}}break;
     case'hline':g({type:'line',p:cp,d:{x:1,y:0}});break;
     case'vline':g({type:'line',p:cp,d:{x:0,y:1}});break;
-    case'lineRef':{const L=T.objs[0]||(ho&&isLin(ho)?ho:null),p=P[0]||(T.objs[0]?cp:null);if(L&&p){const d=linOf(L).d,b=Math.atan2(d.y,d.x);g({type:'line',p,d});const a=b+Math.PI/12;g({type:'line',p,d:{x:Math.cos(a),y:Math.sin(a)}});}break;}
-    case'parDiv':if(T.objs.length===1&&ho&&isLin(ho)&&ho.id!==T.objs[0].id){const a=linOf(T.objs[0]);if(Math.abs(V.cross(a.d,linOf(ho).d))<1e-9){const f=V.add(a.p,V.mul(a.d,V.dot(V.sub(linOf(ho).p,a.p),a.d)));g({type:'line',p:V.lerp(f,linOf(ho).p,.5),d:a.d});}}break;
   }
 }
 
@@ -1525,12 +1527,20 @@ function renderAnalysis(){
   const tbl=rows=>'<table>'+rows.map(r=>{let b='';if(r.pt){anaPts.push(r.pt);b=`<button class="mk" data-pt="${anaPts.length-1}" title="이 위치에 점 생성">+점</button>`;}return`<tr><td>${esc(r.k)}</td><td class="v">${esc(r.v)}${b}</td></tr>`;}).join('')+'</table>';
   let h='',txt=[];
   const addTxt=(t,rows)=>{txt.push(t);rows.forEach(r=>txt.push(`  ${r.k}: ${r.v}`));};
-  if(!objs.length){h='<p class="note"><b>선택 / 분석</b> 도구에서 객체를 고르면 여기에 결과가 나옵니다.<br><br>· 1개: 그 객체의 성질<br>· 2개: 두 객체 사이의 관계<br>· 점 3개: 삼각형 분석 (외심·내심·수심 등)<br><br>결과 옆 <b>+점</b>을 누르면 그 위치에 점이 만들어집니다.</p>';}
+  if(!objs.length){h='<p class="note"><b>선택 / 분석</b> 도구에서 객체를 고르면 여기에 결과가 나옵니다.<br><br>· 1개: 그 객체의 성질<br>· 2개: 두 객체 사이의 관계<br>· 점 3개 또는 선 3개: 삼각형 분석 (외심·내심·수심 등). 선 3개는 세 교점이 꼭짓점<br><br>결과 옆 <b>+점</b>을 누르면 그 위치에 점이 만들어집니다.</p>';}
   else if(objs.length===1){const o=objs[0],rows=single(o);h=`<div class="title">${esc(dispName(o))}</div>`+tbl(rows);addTxt(dispName(o),rows);}
   else if(objs.length===2){const{A,B,R}=pair(objs[0],objs[1]);h=`<div class="title">${esc(A.name)} ↔ ${esc(B.name)} 관계</div>`+tbl(R);addTxt(`${A.name} ↔ ${B.name}`,R);
     objs.forEach(o=>{const rows=single(o);h+=`<h4>${esc(dispName(o))}</h4>`+tbl(rows);});}
+  else if(objs.length===3&&objs.every(o=>isLin(o))){const L=objs,pairs=[[1,2],[2,0],[0,1]],nm=['P','Q','R'],vs=[];let why='';
+    for(const[i,j]of pairs){const x=interLL(L[i],L[j],true)[0];if(!x){why=`${dispName(L[i])}와(과) ${dispName(L[j])}이(가) 평행해서 꼭짓점이 생기지 않아요`;break;}vs.push(x.pt);}
+    if(!why&&V.dist(vs[0],vs[1])<1e-9&&V.dist(vs[1],vs[2])<1e-9)why='세 선이 한 점에서 만나서 삼각형이 되지 않아요';
+    const title='세 선이 만드는 삼각형 '+L.map(o=>o.name).join('·');
+    if(why){h=`<div class="title">${esc(title)}</div><p class="note">${esc(why)}</p>`;}
+    else{const ps=vs.map((v,k)=>({x:v.x,y:v.y,name:nm[k]}));
+      const vrows=ps.map((v,k)=>{const[i,j]=pairs[k],ext=!interLL(L[i],L[j],false).length;return{k:`꼭짓점 ${nm[k]} = ${L[i].name}∩${L[j].name}`,v:fmtP(v)+(ext?' (연장선 위)':''),pt:{x:v.x,y:v.y}};});
+      const rows=[...vrows,...triangle(ps)];h=`<div class="title">${esc(title)}</div>`+tbl(rows);addTxt(title,rows);}}
   else if(objs.length===3&&objs.every(o=>o.type==='point')){const rows=triangle(objs);const nm='삼각형 '+objs.map(o=>o.name).join('');h=`<div class="title">${esc(nm)}</div>`+tbl(rows);addTxt(nm,rows);}
-  else h=`<p class="note">${objs.length}개 선택됨. 분석은 1~2개, 또는 점 3개(삼각형)를 고르면 표시됩니다.</p>`;
+  else h=`<p class="note">${objs.length}개 선택됨. 분석은 1~2개, 또는 점 3개·선 3개(삼각형)를 고르면 표시됩니다.</p>`;
   if(txt.length)h+='<p style="margin-top:10px"><button class="b" id="anaCopy">결과 복사</button></p>';
   const ids=new Set(objs.map(o=>o.id)),la=(doc.anns||[]).filter(a=>sel.has(a.id)||(objs.length&&objs.length<=2&&a.refs.some(r=>ids.has(r))));
   if(la.length){if(!objs.length)h='';h+=`<h4>${objs.length?'붙은 표시':'선택한 표시'}</h4><table>`+la.map(a=>`<tr><td>${esc(annDesc(a))}</td><td><button class="mk" data-anndel="${a.id}" title="표시만 지우고 선은 그대로">삭제</button></td></tr>`).join('')+'</table>';}
@@ -1688,7 +1698,7 @@ cv.addEventListener('contextmenu',e=>{
   if(T.id==='trimM'&&live&&!hasProgress()){toggleLive();return;}
   if(flip&&!hasProgress()){toggleFlip();return;}
   if(annLast&&!hasProgress()&&/^ann/.test(T.id)){cycleAnn();return;}
-  if(T.id==='angdiv'&&T.objs.length===2){T.altSide=!T.altSide;toast(T.altSide?'반대쪽 각을 나눠요':'원래 각을 나눠요');render();return;}
+  if(T.id==='divBetween'&&T.objs.length===2&&!isParPair(T.objs[0],T.objs[1])){T.altSide=!T.altSide;toast(T.altSide?'반대쪽 각을 나눠요':'원래 각을 나눠요');updatePrompt();render();return;}
   if(want().vpt)feed({k:'vpt',p:Wd({x:e.offsetX,y:e.offsetY})});
 });
 cv.addEventListener('wheel',e=>{
@@ -1744,7 +1754,11 @@ function toSvg(){
   const f=v=>+v.toFixed(2);
   for(const o of doc.objs){
     if(o.hidden)continue;const st=`stroke="${col(o)}" stroke-width="${o.style.width}" fill="none"${dash(o)}`;
-    if(o.type==='point'){const p=S(o),r=o.style.psize/2+1;out.push(o.style.pshape==='ring'?`<circle cx="${f(p.x)}" cy="${f(p.y)}" r="${r}" stroke="${col(o)}" fill="none"/>`:`<circle cx="${f(p.x)}" cy="${f(p.y)}" r="${r}" fill="${col(o)}"/>`);}
+    if(o.type==='point'){const p=S(o),r=(o.style.psize||5)/2+1,x=f(p.x),y=f(p.y),sk=`stroke="${col(o)}" stroke-width="1.6" fill="none"`;
+      if(o.style.pshape==='ring')out.push(`<circle cx="${x}" cy="${y}" r="${r}" ${sk}/>`);
+      else if(o.style.pshape==='cross')out.push(`<path d="M${f(p.x-r-1)} ${y}H${f(p.x+r+1)}M${x} ${f(p.y-r-1)}V${f(p.y+r+1)}" ${sk}/>`);
+      else if(o.style.pshape==='x'){const q=r*.85+.5;out.push(`<path d="M${f(p.x-q)} ${f(p.y-q)}L${f(p.x+q)} ${f(p.y+q)}M${f(p.x+q)} ${f(p.y-q)}L${f(p.x-q)} ${f(p.y+q)}" ${sk}/>`);}
+      else out.push(`<circle cx="${x}" cy="${y}" r="${r}" fill="${col(o)}"/>`);}
     else if(o.type==='segment'||o.type==='line'||o.type==='ray'){let a,b;if(o.type==='segment'){a=S(o.a);b=S(o.b);}else{const e=viewExt(),tc=V.dot(V.sub({x:e.cx,y:e.cy},o.p),o.d);let t0=tc-e.diag,t1=tc+e.diag;if(o.type==='ray'){t0=Math.max(0,t0);t1=Math.max(0,t1);}a=S(V.add(o.p,V.mul(o.d,t0)));b=S(V.add(o.p,V.mul(o.d,t1)));}out.push(`<line x1="${f(a.x)}" y1="${f(a.y)}" x2="${f(b.x)}" y2="${f(b.y)}" ${st}/>`);}
     else if(o.type==='circle'){const c=S(o.c);out.push(`<circle cx="${f(c.x)}" cy="${f(c.y)}" r="${f(o.r*view.s)}" ${st}/>`);}
     else if(o.type==='arc'){const s=S(arcPt(o,o.a0)),e=S(arcPt(o,o.a0+o.sw)),R=f(o.r*view.s);out.push(`<path d="M${f(s.x)} ${f(s.y)} A${R} ${R} 0 ${o.sw>Math.PI?1:0} 0 ${f(e.x)} ${f(e.y)}" ${st}/>`);}
@@ -1778,17 +1792,14 @@ const ICON={
   segment:'<path d="M5 18L19 6"/>'+D(5,18,2.2)+D(19,6,2.2),
   line:'<path d="M2 20L22 4"/>'+D(8,15.2)+D(16,8.8),
   ray:'<path d="M5 18L20 6"/><path d="M20 6l-5.6.6M20 6l-1.5 5.3"/>'+D(5,18,2.2),
-  lineAng:'<path d="M4 18h16" class="f"/><path d="M4 18L17 5" class="al"/><path d="M11 18A7 7 0 0 0 8.95 13.05"/>'+D(4,18,2),
+  lineAng:'<path d="M3 20H21" class="f"/><path d="M7 20L15.5 3.5M7 20L20 9.5" class="al"/><path d="M12.5 20A5.5 5.5 0 0 0 11.3 16.6" />'+D(7,20,1.9),
   hline:'<path d="M3 12h18" class="al"/>'+D(12,12,2.2),
   vline:'<path d="M12 3v18" class="al"/>'+D(12,12,2.2),
-  lineRef:'<path d="M2 20H22"/><path d="M10 20L20.5 11.2M10 20L15.2 6.2M10 20L7 3.5" class="al"/><path d="M15 20A5 5 0 0 0 13.8 16.8" class="f"/>'+D(10,20,1.9),
-  parDiv:'<path d="M3 9L9 3M15 21L21 15"/><path d="M3 15L15 3M9 21L21 9" class="al dsh"/>',
-  parallel:'<path d="M3 13L13 3"/><path d="M11 21L21 11" class="al"/>',
-  parRep:'<path d="M3 10L10 3"/><path d="M3 15.5L15.5 3M3 21L21 3" class="al"/>',
+  parallel:'<path d="M2 15L15 2"/><path d="M9 22L22 9M6 18.5L18.5 6" class="al"/><circle cx="18" cy="18" r="3.3" class="f"/>'+D(5,12.5,1.6),
   perp:'<path d="M3 18.5h18"/><path d="M12 18.5V4" class="al"/><path d="M12 15h3.5v3.5"/>',
   bisector:'<path d="M4 16L20 8" class="f"/>'+D(4,16)+D(20,8)+'<path d="M7.5 3L16.5 21" class="al"/>',
+  divBetween:'<path d="M3 21L21 13.5M3 21L21 3"/><path d="M3 21L21 9.2M3 21L21 6.1" class="al"/><path d="M9 18.5A6.5 6.5 0 0 0 7.6 16.4" class="f"/>',
   angbis:'<path d="M4 19H21M4 19L12 4"/><path d="M4 19L18.6 10.3" class="al dsh"/>',
-  angdiv:'<path d="M4 19H21M4 19L12 4"/><path d="M4 19L19.9 13M4 19L16.8 7.8" class="al dsh"/>',
   tangent:'<circle cx="11" cy="14" r="6"/><path d="M2 8h20" class="al"/>'+A(11,8,2),
   circC:'<circle cx="12" cy="12" r="8.5"/><path d="M12 12L18 6" class="f"/>'+D(12,12,2)+A(18,6,2.2),
   circ3:'<circle cx="12" cy="11" r="8"/><path d="M2.5 19h19" class="al"/>'+A(4.5,8.3)+A(18.2,5.9)+A(12,19,2),
@@ -1813,7 +1824,7 @@ const ICON={
 const MENU=[
   {id:'sel',name:'선택·분석',tools:['select']},
   {id:'pt',name:'점',tools:['|만들기','point','intersect','midpoint','divPts','|선·원 기준','proj','along']},
-  {id:'ln',name:'선',tools:['|기본','segment','line','ray','hline','vline','|각도','lineAng','lineRef','|평행·수직','parallel','parRep','parDiv','perp','|이등분','bisector','angbis','angdiv','|원과 접하기','tangent']},
+  {id:'ln',name:'선',tools:['|기본','segment','line','ray','hline','vline','|각도','lineAng','|평행·수직','parallel','perp','|이등분·n등분','bisector','angbis','divBetween','|원과 접하기','tangent']},
   {id:'ci',name:'원·원호',tools:['|원','circC','circ3','diamC','|원호','arcC','arc3']},
   {id:'ed',name:'편집',tools:['|다듬기','trimM','trim1','brk','join','|옮기기','move','rotate','mirror','|지우기','del']},
   {id:'an',name:'표시',tools:['annAng','annLen','annPar','annTxt','annClear']},
@@ -1822,6 +1833,40 @@ const svg=k=>`<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]||''}</svg>`;
 const CAT_DEFAULT={pt:'intersect',ln:'segment',ci:'circC',ed:'trimM',an:'annAng'};
 let folded={};try{folded=JSON.parse(localStorage.getItem('geodraft-fold')||'{}')||{};}catch(e){}
 const saveFold=()=>{try{localStorage.setItem('geodraft-fold',JSON.stringify(folded));}catch(e){}};
+const IS_MAC=/Mac|iPhone|iPad/i.test(navigator.platform||navigator.userAgent||'');
+const KM=IS_MAC?'⌘':'Ctrl+';
+$('#help').innerHTML=`<span class="hh" style="margin-top:0">마우스</span>
+  <b>클릭</b> 고르면 바로 확정<br>
+  <b>Shift+클릭</b> 또는 <b>${IS_MAC?'⌘':'Ctrl'}+클릭</b> 여러 개 (Shift 떼면 확정)<br>
+  <b>드래그</b> 박스 선택, 놓으면 확정 (→ 완전 포함, ← 걸침)<br>
+  <b>같은 자리 다시 클릭</b> (선택 도구) 겹친 표시 → 다음 표시 → 밑의 선 차례로<br>
+  <b>휠</b> 확대·축소 · <b>가운데 버튼·Space+드래그</b> 화면 이동<br>
+  <b>Shift</b>(점 지정 중) 수평·수직 고정
+  <span class="hh">우클릭${IS_MAC?' (맥: Ctrl+클릭 또는 두 손가락 클릭)':''}</span>
+  <b>빈 곳 우클릭 = 가상점</b> 클릭한 자리를 점처럼 씀 (점은 안 생김)
+  <span class="ind">· 서로 다듬기·한쪽 다듬기·끊기: 그 자리에서 요소에 내린 수선의 발에서 자름</span>
+  <span class="ind">· 대칭: 그 자리가 대칭 중심</span>
+  <span class="ind">· 평행선: 기준 선의 그쪽에 거리·개수로 여러 개</span>
+  <b>만든 직후 우클릭 = 바꾸기</b> (다시 누르면 되돌아감)
+  <span class="ind">· 다듬기(점에서 자른 뒤): 남는 쪽</span>
+  <span class="ind">· 각 이등분선·두 선 사이 n등분(각): 반대쪽 각</span>
+  <span class="ind">· 각도 직선: 반대 방향</span>
+  <span class="ind">· 각·같은 길이·평행 표시: 개수 1→2→3</span>
+  <span class="hh">키보드</span>
+  <b>Enter</b> 끝내기 / 다음 · <b>Esc</b> 취소<br>
+  <b>Delete</b>·<b>Backspace</b> 선택한 것 지우기<br>
+  <b>${KM}Z</b> 실행 취소 · <b>${IS_MAC?'⌘⇧Z':'Ctrl+Y'}</b> 다시 실행<br>
+  아무 글자나 치면 바로 아래 입력줄로 들어가요<br>
+  값을 묻는 창: <b>Enter</b> 확인 · <b>Esc</b> 취소
+  <span class="hh">아래 입력줄</span>
+  <b>3,4</b> 원점 기준 좌표<br>
+  <b>@2,0</b> 마지막 점에서 x로 2, y로 0 (선 도구 제외)<br>
+  <b>@5&lt;30</b> 마지막 점에서 30° 방향으로 거리 5 (선 도구 제외)<br>
+  <b>A</b> 점 이름으로 그 점 위치<br>
+  <b>숫자</b> 마지막 점에서 마우스 쪽으로 그 거리 (값을 묻는 단계에서는 그 값)<br>
+  <b>sqrt(2)</b>, <b>pi</b> 계산식도 넣을 수 있음<br>
+  직선 도구에서 첫 점 전에 <b>2,3</b> → y=2x+3 직선`;
+$('#bUndo').title=`실행 취소 (${KM}Z)`;$('#bRedo').title=`다시 실행 (${IS_MAC?'⌘⇧Z':'Ctrl+Y'})`;$('#bDel').title='선택한 것 지우기 (Delete)';
 const tipOf=id=>{const t=TOOLS[id];return esc(t.label+(t.tip?'\n'+t.tip:''));};
 const toolBtn=id=>`<button class="ib" data-tool="${id}" title="${tipOf(id)}" aria-label="${esc(TOOLS[id].label)}">${svg(id)}</button>`;
 function buildSubs(){
@@ -1901,7 +1946,19 @@ $('#bSave').onclick=()=>{
   catch(e){openDlg('save','도면 저장 (JSON)','파일로 내려받지 못했어요. 아래 내용을 복사해 .json 파일로 보관하세요.',JSON.stringify(doc,null,1),false);}
 };
 $('#bText').onclick=()=>openDlg('load','도면 글자(JSON)','지금 도면이 들어 있어요. 「복사」로 보관하거나, 저장해 둔 JSON을 붙여 넣고 「이 내용 불러오기」를 누르세요.',JSON.stringify(doc,null,1),true);
-$('#bSvg').onclick=()=>openDlg('svg','SVG 내보내기','현재 화면 영역을 SVG로 만든 코드입니다. 복사해서 .svg 파일로 저장하거나 문서에 붙여 넣으세요.',toSvg(),false);
+const stamp=()=>{const t=new Date(),z=n=>String(n).padStart(2,'0');return`${t.getFullYear()}${z(t.getMonth()+1)}${z(t.getDate())}-${z(t.getHours())}${z(t.getMinutes())}`;};
+function saveBlob(name,blob,fallback){
+  if(dlNS){dlNS.save({filename:name,data:blob}).then(()=>toast(`${name} 저장`)).catch(()=>{if(fallback)fallback();else toast('저장을 취소했거나 못 했어요');});return;}
+  try{const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);toast(`${name} 내려받기`);}
+  catch(e){if(fallback)fallback();else toast('내려받지 못했어요');}
+}
+function pngBlob(){return new Promise((res,rej)=>{const k=Math.max(2,Math.ceil(window.devicePixelRatio||1)),img=new Image(),url=URL.createObjectURL(new Blob([toSvg()],{type:'image/svg+xml'}));
+  img.onload=()=>{const c=document.createElement('canvas');c.width=Math.round(W*k);c.height=Math.round(H*k);const x=c.getContext('2d');x.drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);c.toBlob(b=>b?res(b):rej(),'image/png');};
+  img.onerror=()=>{URL.revokeObjectURL(url);rej();};img.src=url;});}
+$('#bSvg').onclick=()=>saveBlob(`기하작도-${stamp()}.svg`,new Blob([toSvg()],{type:'image/svg+xml'}),()=>openDlg('svg','SVG 내보내기','파일로 내려받지 못했어요. 아래 코드를 복사해 .svg 파일로 저장하세요.',toSvg(),false));
+$('#bPng').onclick=()=>pngBlob().then(b=>saveBlob(`기하작도-${stamp()}.png`,b)).catch(()=>toast('PNG를 만들지 못했어요 — SVG로 받아 보세요'));
+$('#bCopyImg').onclick=async()=>{try{if(!navigator.clipboard||!window.ClipboardItem)throw 0;await navigator.clipboard.write([new ClipboardItem({'image/png':pngBlob()})]);toast('그림을 복사했어요 — 한글·파워포인트 등에서 Ctrl+V(맥은 ⌘V)로 붙여 넣으세요');}
+  catch(e){toast('이 브라우저에서는 그림 복사가 막혀 있어요 — PNG로 내려받아 넣어 주세요');}};
 $('#bOpen').onclick=()=>{$('#fileIn').dataset.direct='1';$('#fileIn').click();};
 $('#dlgClose').onclick=closeDlg;
 $('#dlgCopy').onclick=async()=>{try{await navigator.clipboard.writeText($('#dlgX').value);toast('복사했어요');}catch(e){$('#dlgX').select();toast('Ctrl+C로 복사하세요');}};
