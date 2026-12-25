@@ -613,8 +613,40 @@ function solve3(els){
   for(const x of cs){if(!(x.r>1e-9)||!isFinite(x.r))continue;const e=1e-7*(1+x.r);if(out.some(y=>V.eq(y.c,x.c,e)&&Math.abs(y.r-x.r)<e))continue;out.push(x);}
   return{c:out.map(x=>({type:'circle',c:V.P(x.c),r:x.r})),why};
 }
+/* 원·원호가 섞인 3요소 접원 (아폴로니우스): 점 = 반지름 0인 원, 직선·원은 부호(바깥·안쪽)를 모두 시도 */
+const isCircEl=e=>e.o&&isCirc(e.o);
+function arcTouchOK(A,X,r){if(A.type!=='arc')return true;const d=V.sub(X,A.c),L=V.len(d);if(L<1e-9)return true;const u=V.mul(d,1/L);
+  for(const q of[V.add(A.c,V.mul(u,A.r)),V.sub(A.c,V.mul(u,A.r))])if(Math.abs(V.dist(q,X)-r)<1e-6*(1+r)&&angInArc(A,Math.atan2(q.y-A.c.y,q.x-A.c.x)))return true;return false;}
+function solveApol(els){
+  const items=els.map(e=>e.p?{k:'c',c:e.p,R:0,sg:[0]}:isLin(e.o)?(()=>{const L=Lof(e.o);return{k:'l',n:L.n,c:V.dot(L.n,L.p),sg:[1,-1]};})():{k:'c',c:e.o.c,R:e.o.r,sg:[1,-1],o:e.o});
+  const out=[],cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+  const combos=[[]];for(const it of items){const nx=[];for(const c of combos)for(const sg of it.sg)nx.push([...c,sg]);combos.splice(0,combos.length,...nx);}
+  for(const sgs of combos){
+    // 원 식: x²+y²−2C·X+|C|²−(R+s r)²=0 → 이차항 x²+y²−r² 공통. 직선 식: n·X − s r − c = 0
+    const Q=[],Lr=[];items.forEach((it,k)=>{const s=sgs[k];if(it.k==='c')Q.push({a:[-2*it.c.x,-2*it.c.y,-2*s*it.R],b:-(V.dot(it.c,it.c)-it.R*it.R)});else Lr.push({a:[it.n.x,it.n.y,-s],b:it.c});});
+    if(!Q.length)continue;const q0=Q[0],rows=[...Lr,...Q.slice(1).map(q=>({a:[q.a[0]-q0.a[0],q.a[1]-q0.a[1],q.a[2]-q0.a[2]],b:q.b-q0.b}))];
+    // 원 식끼리 빼면 이차항이 사라짐 (점은 R=0이라 −r²만 남아 모든 원 식이 같은 이차항)
+    if(rows.length!==2)continue;const[A1,A2]=rows,v=cross(A1.a,A2.a),vv=dot(v,v);if(vv<1e-18)continue;
+    const p0=[0,1,2].map(i=>(A1.b*cross(A2.a,v)[i]+A2.b*cross(v,A1.a)[i])/vv);
+    // q0: x²+y²−r² + a·(x,y,r) − b = 0, u = p0 + t v
+    const qa=v[0]*v[0]+v[1]*v[1]-v[2]*v[2],qb=2*(p0[0]*v[0]+p0[1]*v[1]-p0[2]*v[2])+dot(q0.a,v),qc=p0[0]*p0[0]+p0[1]*p0[1]-p0[2]*p0[2]+dot(q0.a,p0)-q0.b;
+    for(const t of quad(qa,qb,qc)){const X={x:p0[0]+t*v[0],y:p0[1]+t*v[1]},r=p0[2]+t*v[2];if(!(r>1e-9)||!isFinite(r))continue;
+      const e=1e-6*(1+r+V.len(X));
+      const ok=els.every(el=>el.p?Math.abs(V.dist(X,el.p)-r)<e:isLin(el.o)?Math.abs(Math.abs(sd(Lof(el.o),X))-r)<e:(Math.abs(V.dist(X,el.o.c)-(el.o.r+r))<e||Math.abs(V.dist(X,el.o.c)-Math.abs(el.o.r-r))<e)&&arcTouchOK(el.o,X,r));
+      if(ok)out.push({c:X,r});}
+  }
+  const res=[];for(const x of out){const e=1e-7*(1+x.r);if(res.some(y=>V.eq(y.c,x.c,e)&&Math.abs(y.r-x.r)<e))continue;res.push(x);}
+  return{c:res.map(x=>({type:'circle',c:V.P(x.c),r:x.r})),why:'조건을 만족하는 원이 없어요'};
+}
 /* 2요소 + 반지름: 점 = 지나는 점, 직선 = 접선 */
 function solve2r(els,r){
+  if(els.some(isCircEl)){   // 각 요소에서 거리 조건을 만족하는 자취끼리 교차
+    const loci=e=>e.p?[{k:'c',c:e.p,r}]:isLin(e.o)?(()=>{const L=Lof(e.o);return[1,-1].map(s=>({k:'l',p:V.add(L.p,V.mul(L.n,s*r)),d:L.d}));})():[{k:'c',c:e.o.c,r:e.o.r+r},...(Math.abs(e.o.r-r)>1e-9?[{k:'c',c:e.o.c,r:Math.abs(e.o.r-r)}]:[])];
+    const ix=(a,b)=>{if(a.k==='l'&&b.k==='l'){const x=interLL({type:'line',p:a.p,d:a.d},{type:'line',p:b.p,d:b.d},true)[0];return x?[x.pt]:[];}
+      if(a.k==='l')[a,b]=[b,a];if(b.k==='l')return interLC({type:'line',p:b.p,d:b.d},{type:'circle',c:a.c,r:a.r},true).map(x=>x.pt||x);
+      return interCC({type:'circle',c:a.c,r:a.r},{type:'circle',c:b.c,r:b.r}).map(x=>x.pt||x);};
+    const cs=[];for(const a of loci(els[0]))for(const b of loci(els[1]))for(const X of ix(a,b))if(els.every(el=>!el.o||!isCirc(el.o)||arcTouchOK(el.o,X,r))&&!cs.some(y=>V.eq(y,X,1e-7*(1+r))))cs.push(X);
+    return{c:cs.map(c=>({type:'circle',c:V.P(c),r})),why:'그 반지름으로는 원이 없어요'};}
   const P=els.filter(e=>e.p).map(e=>e.p),L=els.filter(e=>e.o).map(e=>Lof(e.o)),cs=[];let why='그 반지름으로는 원이 없어요 (반지름이 너무 작아요)';
   const ccInt=(A,B)=>{const h=V.dist(A,B)/2;if(h<1e-12)return[];const M=V.lerp(A,B,.5),n=V.norm(V.perp(V.sub(B,A))),q=r*r-h*h;if(q<-1e-9*r*r)return[];const k=Math.sqrt(Math.max(0,q));return k<1e-9?[M]:[V.add(M,V.mul(n,k)),V.sub(M,V.mul(n,k))];};
   if(P.length===2)ccInt(P[0],P[1]).forEach(c=>cs.push(c));
@@ -1004,13 +1036,13 @@ const TOOLS={
         const D=V.dist(c,o.c);if(D<1e-9){toast('중심이 같아 접하는 원을 정할 수 없어요');return false;}
         return offer(t,[Math.abs(D-o.r),D+o.r].filter(r=>r>1e-9).map(r=>({type:'circle',c:V.P(c),r})));}
       const r=t.nums.length?t.nums[0]:V.dist(c,t.pts[1]);if(!(r>1e-9))return false;addObj({type:'circle',c:V.P(c),r});}},
-  circ3:{label:'3요소 원',tip:'점(지나는 점)·직선(접선) 아무 조합 3개 ('+FREE+'). 2개를 고른 뒤 숫자를 넣으면 그 반지름의 원. 후보가 여럿이면 골라요',
-    want:t=>t.els.length===2?{pt:true,types:LIN,num:true,p:`세 번째 점·직선을 고르거나, 반지름을 아래 입력줄에 넣으세요 — 2/3, ${FREE}`}:({pt:true,types:LIN,p:`점(지나는 점) 또는 직선(접선)을 선택하세요 — ${t.els.length}/3, ${FREE}`}),
+  circ3:{label:'3요소 원',tip:'점(지나는 점)·직선(접할 선)·원·원호(접할 원) 아무 조합 3개 ('+FREE+')\n2개를 고른 뒤 아래 입력줄에 숫자를 넣으면 그 반지름의 원\n후보가 여럿이면(최대 8개) 점선으로 보여 줌 → 클릭: 하나 · Enter: 모두\n원을 고를 때는 점이 없는 둘레를 클릭',
+    want:t=>t.els.length===2?{pt:true,types:CURVES,num:true,p:`세 번째 점·선·원을 고르거나, 반지름을 아래 입력줄에 넣으세요 — 2/3, ${FREE}`}:({pt:true,types:CURVES,p:`점(지나는 점)·선(접선)·원(접하는 원)을 고르세요 — ${t.els.length}/3, ${FREE} · 원은 점이 없는 둘레를 클릭`}),
     put:(t,i)=>{if(i.k==='num'){if(!(i.v>0))return toastF('반지름은 0보다 큰 수로 넣어요');t.rad=i.v;return;}
       if(i.k==='obj'){if(t.els.some(e=>e.o&&e.o.id===i.o.id))return false;t.els.push({o:i.o});}
       else{if(t.els.some(e=>e.p&&V.eq(e.p,i.p,1e-9)))return false;t.els.push({p:V.P(i.p)});}},
     ready:t=>t.els.length===3||!!t.rad,
-    done:t=>{const r=t.rad?solve2r(t.els,t.rad):solve3(t.els);if(!r.c.length){toast(r.why);return false;}return offer(t,r.c);}},
+    done:t=>{const r=t.rad?solve2r(t.els,t.rad):t.els.some(isCircEl)?solveApol(t.els):solve3(t.els);if(!r.c.length){toast(r.why);return false;}return offer(t,r.c);}},
   arcC:{label:'호 (중심)',tip:'중심 → 시작점 → 끝 방향 (반시계, 순서 있음)',
     want:t=>({pt:true,p:['중심 (1번째)','시작점 (2번째, 반지름 결정)','끝 방향 (3번째, 반시계)'][t.pts.length]}),put:ptObjPut,ready:t=>t.pts.length===3,
     done:t=>{const[c,s,e]=t.pts,r=V.dist(c,s);if(r<1e-9)return false;const a0=Math.atan2(s.y-c.y,s.x-c.x),sw=normAng(Math.atan2(e.y-c.y,e.x-c.x)-a0);if(sw<1e-9)return false;addObj({type:'arc',c:V.P(c),r,a0,sw});}},
@@ -1230,7 +1262,7 @@ function cycleAnn(){const a=annById(annLast);if(!a||a.kind==='txt')return;const 
 const sideOf=(o,at,X)=>{const d=linOf(o).d,v=V.dot(V.sub(at,X),d);return v<0?-1:1;};
 
 /* ================= 도구 진행 ================= */
-const want=()=>T.id==='select'?{}:T.cands?{cand:true,p:`후보 ${T.cands.length}개 중 원하는 원을 클릭하세요 (Esc 취소)`}:(TOOLS[T.id].want(T)||{});
+const want=()=>T.id==='select'?{}:T.cands?{cand:true,p:`후보 ${T.cands.length}개 — 클릭: 그 원 하나 · Enter: 모두 만들기 · Esc: 취소`}:(TOOLS[T.id].want(T)||{});
 function feed(i){
   const tool=TOOLS[T.id];if(!tool||!tool.put)return;
   clearFlash();live=null;flip=null;annLast=null;
@@ -1269,6 +1301,7 @@ function setTool(id){
 }
 function onEnter(){
   if(T.id==='select')return;
+  if(T.cands){const cs=T.cands;resetToolState();change(()=>{cs.forEach(g=>addObj(g));});toast(`원 ${cs.length}개 생성`);updatePrompt();return;}
   const w=want();
   if(w.grp&&T.cur.length){feed({k:'grp',ids:T.cur.slice()});return;}
   if(w.enter){T.within=true;finish();return;}
@@ -1424,7 +1457,7 @@ function drawPreview(){
       if(ho&&isLin(ho)){const a=linOf(ho);g({type:'circle',c:P[0],r:Math.abs(V.cross(V.sub(P[0],a.p),a.d))});}
       else if(ho&&isCirc(ho)){const D=V.dist(P[0],ho.c);[Math.abs(D-ho.r),D+ho.r].forEach(r=>{if(r>1e-9)g({type:'circle',c:P[0],r});});}
       else g({type:'circle',c:P[0],r:V.dist(P[0],cp)});}break;
-    case'circ3':if(T.els.length===2){const third=ho&&isLin(ho)?{o:ho}:curSnap?{p:cp}:null;if(third&&!(third.o&&T.els.some(e=>e.o&&e.o.id===ho.id)))solve3([...T.els,third]).c.forEach(g);}break;
+    case'circ3':if(T.els.length===2){const third=ho&&(isLin(ho)||isCirc(ho))?{o:ho}:curSnap?{p:cp}:null;if(third&&!(third.o&&T.els.some(e=>e.o&&e.o.id===ho.id))){const E=[...T.els,third];(E.some(isCircEl)?solveApol(E):solve3(E)).c.forEach(g);}}break;
     case'arcC':if(P.length===1)g({type:'segment',a:P[0],b:cp});if(P.length===2){const r=V.dist(P[0],P[1]),a0=Math.atan2(P[1].y-P[0].y,P[1].x-P[0].x),sw=normAng(Math.atan2(cp.y-P[0].y,cp.x-P[0].x)-a0);if(sw>1e-9)g({type:'arc',c:P[0],r,a0,sw});}break;
     case'arc3':if(P.length===1)g({type:'segment',a:P[0],b:cp});if(P.length===2)g(arcThrough(P[0],P[1],cp));break;
     case'midpoint':if(P.length===1){g({type:'segment',a:P[0],b:cp});g({type:'point',...V.lerp(P[0],cp,.5)});}
@@ -1808,7 +1841,7 @@ const ICON={
   angbis:'<path d="M4 19H21M4 19L12 4"/><path d="M4 19L18.6 10.3" class="al dsh"/>',
   tangent:'<path d="M2 4H22.5"/><circle cx="8.5" cy="13.5" r="5"/><circle cx="19" cy="11" r="2.5"/><path d="M2 8.5H22.5M20.5 20.5L3.26 17.72" class="al"/>'+D(20.5,20.5,1.8),
   circC:'<circle cx="12" cy="12" r="8.5"/><path d="M12 12L18 6" class="f"/>'+D(12,12,2)+A(18,6,2.2),
-  circ3:'<circle cx="12" cy="11" r="8"/><path d="M2.5 19h19" class="al"/>'+A(4.5,8.3)+A(18.2,5.9)+A(12,19,2),
+  circ3:'<circle cx="11" cy="11" r="6.5"/><path d="M1.5 17.5h15" class="al"/><circle cx="20.1" cy="8.3" r="3" class="al"/>'+A(6.4,6.4,1.9),
   arcC:'<path d="M20 15A8 8 0 0 0 6.34 9.34"/><path d="M12 15h8M12 15L6.34 9.34" class="f"/>'+D(12,15,2)+A(20,15)+A(6.34,9.34),
   arc3:'<path d="M4 17A8.5 8.5 0 0 1 20 17"/>'+A(4,17)+A(12,11.4)+A(20,17),
   trimM:'<path d="M4 20L9 12.5M20 20L14.7 12"/><path d="M9 12.5L12 8" class="al dsh"/><path d="M14.7 12L12 8"/><path d="M12 8L10.3 5.4" class="f dsh"/>'+A(12,8,1.9),
@@ -1860,6 +1893,7 @@ $('#help').innerHTML=`<span class="hh" style="margin-top:0">마우스</span>
   <span class="ind">· 각·같은 길이·평행 표시: 개수 1→2→3</span>
   <span class="hh">키보드</span>
   <b>Enter</b> 끝내기 / 다음 · <b>Esc</b> 취소<br>
+  후보 원이 여럿일 때: <b>클릭</b> 하나 · <b>Enter</b> 모두<br>
   <b>Delete</b>·<b>Backspace</b> 선택한 것 지우기<br>
   <b>${KM}Z</b> 실행 취소 · <b>${IS_MAC?'⌘⇧Z':'Ctrl+Y'}</b> 다시 실행<br>
   아무 글자나 치면 바로 아래 입력줄로 들어가요<br>
