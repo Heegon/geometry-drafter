@@ -857,12 +857,18 @@ function offer(t,cands){
   if(cands.length===1){addObj(cands[0]);return;}
   t.cands=cands;return'wait';
 }
+/* 접선 후보 ls=[{g:직선, pts:접점들}]: 하나면 바로 만들고, 여럿이면 원처럼 점선으로 보여 주고 고르게 함 */
+function offerTan(t,ls,note=''){
+  if(ls.length===1){addTan(ls[0]);toast('접선 1개 생성'+note);return;}
+  t.cands=ls.map(l=>l.g);t.candTan=ls;if(note)toast(`접선 후보 ${ls.length}개`+note);return'wait';
+}
+function addTan(l){addObj(l.g,true);l.pts.forEach(p=>addPoint(p));}
 /* 원·원호 C에 접하고 선 L에 평행한 접선 (원호는 접점이 호 위인 것만) */
-function parTangents(C,L){const a=linOf(L),nrm=V.perp(a.d);let made=0,skip=0;
+function parTangents(C,L){const a=linOf(L),nrm=V.perp(a.d),ls=[];let skip=0;
   for(const sg of[1,-1]){const T0=V.add(C.c,V.mul(nrm,sg*C.r));if(C.type==='arc'&&!angInArc(C,Math.atan2(T0.y-C.c.y,T0.x-C.c.x))){skip++;continue;}
-    addObj({type:'line',p:T0,d:V.P(a.d)},true);addPoint(T0);made++;}
-  if(!made){toast('두 접점이 모두 원호 범위 밖이에요');return false;}
-  toast(`평행한 접선 ${made}개, 접점 ${made}개 생성`+(skip?` (접점 ${skip}개는 원호 범위 밖이라 뺐어요)`:''));}
+    ls.push({g:{type:'line',p:T0,d:V.P(a.d)},pts:[T0]});}
+  return{ls,note:skip?` (접점 ${skip}개는 원호 범위 밖이라 뺐어요)`:''};}
+function offerPar(t,C,L){const{ls,note}=parTangents(C,L);if(!ls.length)return toastF('두 접점이 모두 원호 범위 밖이에요');return offerTan(t,ls,note);}
 const isParPair=(A,B)=>Math.abs(V.cross(linOf(A).d,linOf(B).d))<1e-9;
 function angPut(t,i){
   if(t.objs.length&&t.objs[0].id===i.o.id){toast('다른 선을 고르세요');return false;}
@@ -968,7 +974,7 @@ const TOOLS={
   vline:{label:'수직선',tip:'점 하나를 클릭하면 그 점을 지나는 수직 직선',
     want:t=>({pt:true,p:'지나는 점을 클릭하세요 — 연달아 그릴 수 있어요'}),put:ptObjPut,ready:t=>t.pts.length===1,
     done:t=>{addObj({type:'line',p:V.P(t.pts[0]),d:{x:0,y:1}});}},
-  parallel:{label:'평행선',tip:'기준 선을 고른 뒤 셋 중 하나:\n· 점 클릭 → 그 점을 지나는 평행선 (점을 먼저 골라도 됨)\n· 원·원호 클릭 → 기준 선에 평행한 접선 2개와 접점 (원을 먼저 골라도 됨)\n· 빈 곳 우클릭 → 그쪽에 "거리,개수"로 여러 개 (5 = 1개, 5,3 = 간격 5로 3개). 기준 선과 같은 종류·길이',
+  parallel:{label:'평행선',tip:'기준 선을 고른 뒤 셋 중 하나:\n· 점 클릭 → 그 점을 지나는 평행선 (점을 먼저 골라도 됨)\n· 원·원호 클릭 → 기준 선에 평행한 접선 후보 2개 중 클릭: 하나 · Enter: 모두 (원을 먼저 골라도 됨)\n· 빈 곳 우클릭 → 그쪽에 "거리,개수"로 여러 개 (5 = 1개, 5,3 = 간격 5로 3개). 기준 선과 같은 종류·길이',
     want:t=>{
       if(t.side)return{popup:'5 (1개) 또는 5,3 (간격 5로 3개)',p:'우클릭한 쪽에 만들 거리 또는 거리,개수를 입력하세요 — 거리만 넣으면 1개'};
       if(!t.objs.length)return{pt:!t.pts.length&&!t.circ,types:t.pts.length||t.circ?LIN:CURVES,p:t.pts.length?'기준 선을 고르세요 (그 점을 지나는 평행선)':t.circ?'기준 선을 고르세요 (그 선에 평행한 접선)':'기준 선을 고르세요 — 지나는 점이나 접할 원을 먼저 골라도 돼요'};
@@ -984,7 +990,7 @@ const TOOLS={
       if(t.raw){const s=Math.sign(V.dot(V.sub(t.side,a.p),nrm))||1;
         for(let k=1;k<=t.raw.n;k++){const c=addObj(xGeom(o,{k:'t',v:V.mul(nrm,s*k*t.raw.d)}),o.type==='line');if(o.type!=='line')c.style={...o.style};}
         toast(`평행선 ${t.raw.n}개 생성 (간격 ${fmtN(t.raw.d)})`);return;}
-      if(t.circ)return parTangents(t.circ,o);
+      if(t.circ)return offerPar(t,t.circ,o);
       addObj({type:'line',p:V.P(t.pts[0]),d:V.P(a.d)},true);}},
   perp:{label:'수선',tip:'기준 선 + 지나는 점 ('+FREE+')',
     want:t=>ptLinWant(t),put:ptObjPut,ready:ptObjReady,
@@ -1011,7 +1017,7 @@ const TOOLS={
       else{const a=linOf(A),f=V.add(a.p,V.mul(a.d,V.dot(V.sub(linOf(B).p,a.p),a.d))),off=V.sub(linOf(B).p,f);
         for(let k=1;k<n;k++)addObj({type:'line',p:V.add(a.p,V.mul(off,k/n)),d:V.P(a.d)},true);}
       toast(`평행한 두 선 사이를 ${n}등분, 선 ${n-1}개 생성`);}},
-  tangent:{label:'접선',tip:'원·원호를 하나 고르고, 무엇과 함께 고르느냐에 따라 ('+FREE+'):\n· 원 + 점 → 그 점에서 긋는 접선 (점이 원 밖이면 2개, 원 위면 1개, 원 안이면 없음)\n· 원 + 선 → 그 선에 평행한 접선 2개 ("평행선" 메뉴에서도 됨)\n· 원 + 다른 원 → 공통접선 (위치에 따라 0~4개)\n접점도 함께 만들어져요',
+  tangent:{label:'접선',tip:'원·원호를 하나 고르고, 무엇과 함께 고르느냐에 따라 ('+FREE+'):\n· 원 + 점 → 그 점에서 긋는 접선 (점이 원 밖이면 2개, 원 위면 1개, 원 안이면 없음)\n· 원 + 선 → 그 선에 평행한 접선 2개 ("평행선" 메뉴에서도 됨)\n· 원 + 다른 원 → 공통접선 (위치에 따라 0~4개)\n후보가 여럿이면 점선으로 보여 줌 → 클릭: 하나 · Enter: 모두\n접점도 함께 만들어져요',
     want:t=>{if(!t.objs.length){const has=t.pts.length||t.lin;return{pt:!has,types:has?CIRC:[...CIRC,...LIN],
         p:t.pts.length?'원 또는 원호를 고르세요 (그 점에서 긋는 접선)':t.lin?'원 또는 원호를 고르세요 (그 선에 평행한 접선)':'원·원호 + 점: 그 점에서 긋는 접선 · 원·원호 + 선: 그 선에 평행한 접선 · 원·원호 2개: 공통접선 ('+FREE+')'};}
       return{pt:true,types:[...CIRC,...LIN],p:'점 클릭: 그 점을 지나는 접선 · 선 클릭: 그 선에 평행한 접선 2개 · 다른 원·원호 클릭: 공통접선 (최대 4개)'};},
@@ -1020,11 +1026,11 @@ const TOOLS={
       if(t.objs.some(o=>o.id===i.o.id))return toastF('다른 원을 고르세요');t.objs.push(i.o);},
     ready:t=>t.objs.length===2||(t.objs.length===1&&(t.pts.length===1||!!t.lin)),
     done:t=>{
-      if(t.lin)return parTangents(t.objs[0],t.lin);
+      if(t.lin)return offerPar(t,t.objs[0],t.lin);
       if(t.objs.length===2){const ls=commonTangents(t.objs[0],t.objs[1]);if(!ls.length){toast('공통접선이 없어요 (한 원이 다른 원 안에 있음)');return false;}
-        ls.forEach(l=>{addObj(l.g,true);l.pts.forEach(p=>addPoint(p));});toast(`공통접선 ${ls.length}개 생성`);return;}
+        return offerTan(t,ls);}
       const r=tangents(t.objs[0],t.pts[0]);if(!r.lines.length){toast('점이 원 안쪽이라 접선이 없어요');return false;}
-      r.lines.forEach(g=>addObj(g,true));r.pts.forEach(p=>addPoint(p));toast(`접선 ${r.lines.length}개${r.pts.length?', 접점 '+r.pts.length+'개':''} 생성`);}},
+      return offerTan(t,r.lines.map((g,k)=>({g,pts:r.pts[k]?[r.pts[k]]:[]})));}},
   /* ----- 원·원호 ----- */
   circC:{label:'중심 원',tip:'중심 먼저 → 지나는 점 클릭 / 반지름(아래 입력줄에 숫자) / 접할 선·원 클릭',
     want:t=>t.pts.length?{pt:true,num:true,types:CURVES,p:'지나는 점, 반지름(입력줄), 또는 접할 선·원을 선택하세요 (2번째)'}:{pt:true,p:'중심을 지정하세요 (1번째)'},
@@ -1262,7 +1268,7 @@ function cycleAnn(){const a=annById(annLast);if(!a||a.kind==='txt')return;const 
 const sideOf=(o,at,X)=>{const d=linOf(o).d,v=V.dot(V.sub(at,X),d);return v<0?-1:1;};
 
 /* ================= 도구 진행 ================= */
-const want=()=>T.id==='select'?{}:T.cands?{cand:true,p:`후보 ${T.cands.length}개 — 클릭: 그 원 하나 · Enter: 모두 만들기 · Esc: 취소`}:(TOOLS[T.id].want(T)||{});
+const want=()=>T.id==='select'?{}:T.cands?{cand:true,p:`후보 ${T.cands.length}개 — 클릭: 그 ${T.candTan?'접선':'원'} 하나 · Enter: 모두 만들기 · Esc: 취소`}:(TOOLS[T.id].want(T)||{});
 function feed(i){
   const tool=TOOLS[T.id];if(!tool||!tool.put)return;
   clearFlash();live=null;flip=null;annLast=null;
@@ -1281,7 +1287,7 @@ function finish(){
   afterChange();updatePrompt();
 }
 function nearestCand(wp){let k=-1,bd=Infinity;(T.cands||[]).forEach((c,i)=>{const d=distTo(c,wp);if(d<bd){bd=d;k=i;}});return k;}
-function chooseCand(wp){const k=nearestCand(wp);if(k<0)return;const g=T.cands[k];resetToolState();change(()=>{addObj(g);});toast('원 생성');updatePrompt();}
+function chooseCand(wp){const k=nearestCand(wp);if(k<0)return;const g=T.cands[k],l=T.candTan&&T.candTan[k];resetToolState();change(()=>{if(l)addTan(l);else addObj(g);});toast(l?'접선 생성':'원 생성');updatePrompt();}
 function highlightMenu(){
   if(!T)return;
   document.querySelectorAll('#tools .ib[data-tool]').forEach(b=>b.classList.toggle('on',b.dataset.tool===T.id));
@@ -1301,7 +1307,7 @@ function setTool(id){
 }
 function onEnter(){
   if(T.id==='select')return;
-  if(T.cands){const cs=T.cands;resetToolState();change(()=>{cs.forEach(g=>addObj(g));});toast(`원 ${cs.length}개 생성`);updatePrompt();return;}
+  if(T.cands){const cs=T.cands,ls=T.candTan;resetToolState();change(()=>{if(ls)ls.forEach(addTan);else cs.forEach(g=>addObj(g));});toast(`${ls?'접선':'원'} ${cs.length}개 생성`);updatePrompt();return;}
   const w=want();
   if(w.grp&&T.cur.length){feed({k:'grp',ids:T.cur.slice()});return;}
   if(w.enter){T.within=true;finish();return;}
@@ -1447,7 +1453,7 @@ function drawPreview(){
 
   const w=want(),cp=curSnap?curSnap.pt:cursorW,P=T.pts,tmp={color:C.ok,width:1.3,dash:'dash'},keep={color:C.ok,width:3,dash:'solid'};
   const g=x=>x&&drawGeom(x,tmp),ho=hoverObj;
-  if(T.cands){T.cands.forEach((c,k)=>drawGeom(c,k===candHover?{color:C.acc2,width:2.6,dash:'solid'}:tmp));return;}
+  if(T.cands){T.cands.forEach((c,k)=>{const st=k===candHover?{color:C.acc2,width:2.6,dash:'solid'}:tmp;drawGeom(c,st);if(T.candTan)T.candTan[k].pts.forEach(p=>drawGeom({type:'point',...p},st));});return;}
   switch(T.id){
     case'segment':if(P.length===1)g({type:'segment',a:P[0],b:cp});break;
     case'line':if(P.length===1&&!V.eq(P[0],cp))g({type:'line',p:P[0],d:V.norm(V.sub(cp,P[0]))});break;
@@ -1893,7 +1899,7 @@ $('#help').innerHTML=`<span class="hh" style="margin-top:0">마우스</span>
   <span class="ind">· 각·같은 길이·평행 표시: 개수 1→2→3</span>
   <span class="hh">키보드</span>
   <b>Enter</b> 끝내기 / 다음 · <b>Esc</b> 취소<br>
-  후보 원이 여럿일 때: <b>클릭</b> 하나 · <b>Enter</b> 모두<br>
+  후보 원·접선이 여럿일 때: <b>클릭</b> 하나 · <b>Enter</b> 모두<br>
   <b>Delete</b>·<b>Backspace</b> 선택한 것 지우기<br>
   <b>${KM}Z</b> 실행 취소 · <b>${IS_MAC?'⌘⇧Z':'Ctrl+Y'}</b> 다시 실행<br>
   아무 글자나 치면 바로 아래 입력줄로 들어가요<br>
